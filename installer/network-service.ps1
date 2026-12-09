@@ -36,6 +36,7 @@ if ($Action -eq 'Install') {
         Set-Service -Name $name -StartupType Automatic
     }
     Start-Service -Name $name
+    $service = Get-Service -Name $name
     $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
 } elseif ($service) {
     if ($service.Status -ne 'Stopped') {

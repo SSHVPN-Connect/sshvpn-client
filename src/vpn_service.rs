@@ -284,12 +284,18 @@ impl Channel {
 
     pub(crate) fn stop(mut self) -> Result<(), String> {
         self.send(&[]).map_err(|error| error.to_string())?;
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(3);
         let status = loop {
             let timeout = deadline.saturating_duration_since(Instant::now());
-            let status = self
-                .wait(4096, timeout, &STOP)
-                .map_err(|error| error.to_string())?;
+            let status = match self.wait(4096, timeout, &STOP) {
+                Ok(status) => status,
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                    // The service continues cleanup after the pipe deadline. The
+                    // local tunnel is already stopped, so do not show a false error.
+                    return Ok(());
+                }
+                Err(error) => return Err(error.to_string()),
+            };
             if status.first() == Some(&0) {
                 break status;
             }

@@ -244,7 +244,7 @@ pub fn ssh_command_policy(
             "-p",
             "22",
             "-o",
-            "ConnectTimeout=15",
+            "ConnectTimeout=10",
             "-o",
             "ServerAliveInterval=15",
             "-o",
@@ -350,7 +350,7 @@ impl Tunnel {
         }
         if !self.ready && Instant::now() >= self.next_probe {
             self.ready = owns_socks_listener(&self.netstat, self.endpoint, self.process.id())?;
-            self.next_probe = Instant::now() + Duration::from_secs(1);
+            self.next_probe = Instant::now() + Duration::from_millis(500);
         }
         Ok(())
     }

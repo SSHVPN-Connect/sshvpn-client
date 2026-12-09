@@ -316,7 +316,7 @@ impl Vpn {
         if let Some(worker) = self.worker.take() {
             let trace = self.log.begin("disconnect");
             if self.ready {
-                let deadline = Instant::now() + Duration::from_secs(6);
+                let deadline = Instant::now() + Duration::from_secs(1);
                 while !worker.is_finished() && Instant::now() < deadline {
                     thread::sleep(Duration::from_millis(20));
                 }

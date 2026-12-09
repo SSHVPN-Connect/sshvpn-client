@@ -569,7 +569,7 @@ impl InviteUi {
                     }
                     Some(Completion::Imported(imported)) => {
                         ui.strong(&imported.profile.name);
-                        ui.label(tr("Приглашение активировано. После сохранения выберите SOCKS5 или System VPN (IPv4)."));
+                        ui.label(tr("Приглашение активировано. После сохранения выберите SOCKS5 или SSH (VPN)."));
                         if crate::ui::pill(ui, "Сохранить профиль", 177.0, true).clicked()
                         {
                             save_import = true;

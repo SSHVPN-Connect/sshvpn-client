@@ -136,7 +136,7 @@ pub enum Mode {
 impl Mode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::SystemVpn => "System VPN (IPv4)",
+            Self::SystemVpn => "SSH (VPN)",
             Self::Socks5 => "SOCKS5",
         }
     }

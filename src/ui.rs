@@ -104,8 +104,8 @@ pub(crate) fn tr(label: &str) -> &str {
         "Приглашений пока нет." => "No invitations yet.",
         "Доступно обновление сервера" => "Server update available",
         "Обновить сервер" => "Update server",
-        "Доступно в режиме System VPN (IPv4)." => {
-            "Available in System VPN (IPv4) mode."
+        "Доступно в режиме SSH (VPN)." => {
+            "Available in SSH (VPN) mode."
         }
         "IPv4-диапазоны" => "IPv4 ranges",
         "Запущенные" => "Running apps",
@@ -136,12 +136,12 @@ pub(crate) fn tr(label: &str) -> &str {
         "Имя пользователя" => "Username",
         "Способ входа" => "Sign-in method",
         "Пароль SSH" => "SSH password",
-        "SSH-ключ" => "SSH key",
+        "SSH-ключ" => "Private key",
         "Файл приватного ключа" => "Private key file",
         "Файл не выбран" => "No file selected",
         "Выбрать" => "Choose",
         "Выбрать файл приватного ключа" => "Choose a private key file",
-        "Парольная фраза" => "Passphrase",
+        "Пароль приватного ключа" => "Private key passphrase",
         "Активировать" => "Activate",
         "Поделиться доступом" => "Share access",
         "Копировать" => "Copy",
@@ -182,6 +182,12 @@ pub(crate) fn tr(label: &str) -> &str {
             "Enter the name, address and username"
         }
         "Приглашение активировано" => "Invitation activated",
+        "Приглашение активировано. После сохранения выберите SOCKS5 или SSH (VPN)." => {
+            "Invitation activated. After saving, select SOCKS5 or SSH (VPN)."
+        }
+        "В разработке" => "In development",
+        "Другие протоколы" => "Other protocols",
+        "AWG, Vless и WG в разработке" => "AWG, Vless and WG in development",
         "Настройка сервера" => "Server setup",
         "Подготавливаем VPN и приглашения…" => {
             "Preparing VPN and invitations…"
@@ -195,8 +201,8 @@ pub(crate) fn tr(label: &str) -> &str {
         "Управление приглашениями доступно в профиле владельца сервера." => {
             "Invitation management is available to server owners."
         }
-        "Маршрутизация доступна в режиме System VPN (IPv4)." => {
-            "Routing is available in System VPN (IPv4) mode."
+        "Маршрутизация доступна в режиме SSH (VPN)." => {
+            "Routing is available in SSH (VPN) mode."
         }
         "Весь IPv4-трафик" => "All IPv4 traffic",
         "IPv4 без IP из РФ" => "IPv4 excluding Russian IPs",
@@ -250,7 +256,7 @@ pub(crate) fn tr(label: &str) -> &str {
         "Нет записи в журнале" => "No log entry",
         "Ещё не подключался" => "Never connected",
         "Убрать выбранные приложения" => "Remove selected apps",
-        "Пароль SSH или фраза ключа" => "SSH password or key passphrase",
+        "Пароль SSH или фраза ключа" => "SSH password or private key passphrase",
         "Профиль сохранён." => "Profile saved.",
         "Установлена последняя версия." => "You are up to date.",
         _ => label,
@@ -630,7 +636,7 @@ impl Desktop {
                     }));
                     let dot = ui.add_enabled_ui(!busy, |ui| {
                         let (rect, response, hover) = control(ui, vec2(36.0, 36.0), status);
-                        let tint = if ready { mint() } else if busy { muted() } else { error_color() };
+                        let tint = if ready { mint() } else if busy { Color32::from_rgb(92, 170, 255) } else { error_color() };
                         ui.painter().rect(rect, 9, mix(card(),hover_color(),hover), Stroke::new(1.0_f32,tint), StrokeKind::Inside);
                         let wave = if self.animate_connection && (ready || busy) {
                             ui.ctx().request_repaint_after(Duration::from_millis(30));
@@ -815,15 +821,7 @@ impl Desktop {
             FontId::proportional(11.0),
             muted(),
         );
-        let arrow = rect.right_center() - vec2(12.0, 0.0);
-        ui.painter().add(egui::Shape::line(
-            vec![
-                arrow + vec2(-4.0, -2.0),
-                arrow + vec2(0.0, 2.0),
-                arrow + vec2(4.0, -2.0),
-            ],
-            Stroke::new(1.35_f32, muted()),
-        ));
+        paint_menu_arrow(ui, rect);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
         if let Some(index) = select {
             let result = self.client.select(Some(index));
@@ -871,16 +869,23 @@ impl Desktop {
         }
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 46.0),
-            Layout::left_to_right(Align::Center).with_main_wrap(true),
+            Layout::left_to_right(Align::Min).with_main_wrap(true),
             |ui| {
                 self.profile_picker(ui);
                 let mut mode = self.client.draft.mode;
-                ui.allocate_ui_with_layout(vec2(258.0, 46.0), Layout::top_down(Align::Min), |ui| {
-                    ui.add_space(1.5);
-                    ui.add_enabled_ui(can_change_mode && selected.is_some(), |ui| {
-                        segments(ui, &mut mode)
-                    });
-                });
+                segments(ui, &mut mode, can_change_mode && selected.is_some());
+                other_protocols_menu(ui);
+                if ui.available_width() >= 330.0 {
+                    ui.add_sized(
+                        [0.0, 46.0],
+                        egui::Label::new(
+                            RichText::new(tr("AWG, Vless и WG в разработке"))
+                                .size(11.0)
+                                .color(muted()),
+                        )
+                        .extend(),
+                    );
+                }
                 if can_change_mode && selected.is_some() && mode != self.client.draft.mode {
                     let result = self.client.set_mode(mode);
                     self.client.report(result, None);
@@ -1044,7 +1049,7 @@ impl Desktop {
                     ));
                 }
                 ProfileTab::Routing => {
-                    ui.label(tr("Маршрутизация доступна в режиме System VPN (IPv4)."));
+                    ui.label(tr("Маршрутизация доступна в режиме SSH (VPN)."));
                 }
             }
         });
@@ -1195,7 +1200,7 @@ impl Desktop {
                 let width = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).max(50.0);
                 let options = [
                     (Authentication::Password, "Пароль SSH", width),
-                    (Authentication::Key, "SSH-ключ", width),
+                    (Authentication::Key, "Приватный ключ", width),
                 ];
                 if let Some(value) = selection_group(ui, "auth", profile.authentication, &options) {
                     profile.authentication = value;
@@ -1247,7 +1252,7 @@ impl Desktop {
             ui.add_space(8.0);
         }
         let label = if profile.authentication == Authentication::Key {
-            "Парольная фраза"
+            "Пароль приватного ключа"
         } else {
             "Пароль SSH"
         };
@@ -2169,7 +2174,7 @@ fn action_icon(label: &str) -> IconPaths {
         | "Весь IPv4-трафик"
         | "Список CIDR"
         | "По приложениям"
-        | "System VPN (IPv4)"
+        | "SSH (VPN)"
         | "SOCKS5" => &[
             &[[3., 4.], [13., 4.]],
             &[[3., 8.], [13., 8.]],
@@ -2442,20 +2447,69 @@ fn selection_group<T: Copy + PartialEq>(
     value
 }
 
-fn segments(ui: &mut Ui, mode: &mut Mode) {
-    surface(rail(), 11, 3).show(ui, |ui| {
-        if let Some(value) = selection_group(
-            ui,
-            "tunnel-mode",
-            *mode,
-            &[
-                (Mode::SystemVpn, Mode::SystemVpn.label(), 150.0),
-                (Mode::Socks5, Mode::Socks5.label(), 91.0),
-            ],
-        ) {
+fn segments(ui: &mut Ui, mode: &mut Mode, enabled: bool) {
+    let padding = egui::Margin {
+        left: 3,
+        right: 3,
+        top: 4,
+        bottom: 5,
+    };
+    surface(rail(), 10, 3).inner_margin(padding).show(ui, |ui| {
+        let selection = ui.add_enabled_ui(enabled, |ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            selection_group(
+                ui,
+                "tunnel-mode",
+                *mode,
+                &[
+                    (Mode::SystemVpn, Mode::SystemVpn.label(), 101.0),
+                    (Mode::Socks5, Mode::Socks5.label(), 84.0),
+                ],
+            )
+        });
+        if let Some(value) = selection.inner {
             *mode = value;
         }
     });
+}
+
+fn other_protocols_menu(ui: &mut Ui) {
+    let label = tr("Другие протоколы");
+    let button = egui::Button::new("")
+        .min_size(vec2(152.0, 46.0))
+        .corner_radius(10)
+        .fill(rail())
+        .stroke(Stroke::new(1.0_f32, border()));
+    let response = egui::menu::menu_custom_button(ui, button, |ui| {
+        ui.set_min_width(128.0);
+        ui.label(RichText::new(tr("В разработке")).size(11.0).color(muted()));
+        ui.separator();
+        for protocol in ["AWG", "Vless", "WG"] {
+            ui.label(RichText::new(protocol).size(12.0).color(muted()));
+        }
+    })
+    .response;
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    ui.painter().text(
+        response.rect.left_center() + vec2(12.0, 0.0),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.0),
+        muted(),
+    );
+    paint_menu_arrow(ui, response.rect);
+}
+
+fn paint_menu_arrow(ui: &Ui, rect: Rect) {
+    let arrow = rect.right_center() - vec2(12.0, 0.0);
+    ui.painter().add(egui::Shape::line(
+        vec![
+            arrow + vec2(-4.0, -2.0),
+            arrow + vec2(0.0, 2.0),
+            arrow + vec2(4.0, -2.0),
+        ],
+        Stroke::new(1.35_f32, muted()),
+    ));
 }
 
 fn ru_exclusion_control(ui: &mut Ui, routing: &mut crate::profiles::Ipv4Routing) -> bool {
@@ -2931,8 +2985,44 @@ mod tests {
             ..Default::default()
         };
         let desktop_frame = ctx.run(input(), |ctx| desktop.paint(ctx));
-        for label in ["Домашний сервер", "System VPN (IPv4)", "Маршрутизация"]
-        {
+        let toolbar_rects: Vec<_> = [214.0, 198.0, 152.0]
+            .into_iter()
+            .map(|width| {
+                desktop_frame
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Rect(rect)
+                            if rect.fill == rail() && (rect.rect.width() - width).abs() <= 2.0 =>
+                        {
+                            Some(rect.rect)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("Missing toolbar control of width {width}"))
+            })
+            .collect();
+        for rect in &toolbar_rects[1..] {
+            assert!((rect.center().y - toolbar_rects[0].center().y).abs() <= 1.0, "{toolbar_rects:?}");
+        }
+        let menu_label_center = desktop_frame
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == "Другие протоколы" => {
+                    Some(text.pos.y + text.galley.size().y * 0.5)
+                }
+                _ => None,
+            })
+            .expect("Missing protocols menu label");
+        assert!((menu_label_center - toolbar_rects[2].center().y).abs() <= 1.0);
+        for label in [
+            "Домашний сервер",
+            "SSH (VPN)",
+            "Другие протоколы",
+            "AWG, Vless и WG в разработке",
+            "Маршрутизация",
+        ] {
             assert!(
                 desktop_frame
                     .shapes
