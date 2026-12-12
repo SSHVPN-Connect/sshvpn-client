@@ -263,6 +263,9 @@ pub(crate) fn tr(label: &str) -> &str {
         "Готово" => "Done",
         "Имя получателя" => "Recipient name",
         "Создать приглашение" => "Create invitation",
+        "Попытка" => "Attempt",
+        "Проверяем SHA-256…" => "Verifying SHA-256…",
+        "Проверяем релиз…" => "Checking release…",
         "Доступно обновление" => "Update available",
         "Скачиваем обновление…" => "Downloading update…",
         "Отключите туннель перед обновлением." => {
@@ -576,7 +579,7 @@ enum UpdateJob {
         automatic: bool,
         worker: JoinHandle<Result<Option<String>, String>>,
     },
-    Download(JoinHandle<Result<std::path::PathBuf, String>>),
+    Download(JoinHandle<Result<std::path::PathBuf, String>>, crate::updater::Status),
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -1763,7 +1766,7 @@ impl Desktop {
         let Some(version) = self.available_update.as_ref() else {
             return;
         };
-        let downloading = matches!(self.update, Some(UpdateJob::Download(_)));
+        let downloading = matches!(self.update, Some(UpdateJob::Download(..)));
         let blocked = self.update_block_reason();
         let dialog = egui::Modal::new(egui::Id::new("available_update"))
             .frame(dialog_frame())
@@ -1818,11 +1821,21 @@ impl Desktop {
                         });
                 });
                 ui.add_space(12.0);
-                if downloading {
+                if let Some(UpdateJob::Download(_, status)) = &self.update {
+                    let progress = *status.lock().unwrap();
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(tr("Скачиваю обновление…"));
+                        if progress.verifying {
+                            ui.label(tr("Проверяем SHA-256…"));
+                        } else if progress.attempt == 0 {
+                            ui.label(tr("Проверяем релиз…"));
+                        } else {
+                            let source = if progress.api { "GitHub API" } else { "GitHub" };
+                            ui.label(format!("{} · {source} · {}/3", tr("Попытка"), progress.attempt));
+                        }
                     });
+                    ui.add(egui::ProgressBar::new(progress.percent as f32 / 100.0)
+                        .fill(mint()).text(format!("{}%", progress.percent)));
                     return (false, false);
                 }
                 if let Some(reason) = blocked {
@@ -1843,8 +1856,10 @@ impl Desktop {
         let (later, install) = dialog.inner;
         if install {
             let confirmed = version.clone();
-            let worker = thread::spawn(move || crate::updater::prepare(&confirmed));
-            self.update = Some(UpdateJob::Download(worker));
+            let status = crate::updater::Status::default();
+            let progress = status.clone();
+            let worker = thread::spawn(move || crate::updater::prepare(&confirmed, progress));
+            self.update = Some(UpdateJob::Download(worker, status));
         } else if !downloading && (later || dialog.should_close()) {
             self.available_update = None;
         }
@@ -1854,7 +1869,7 @@ impl Desktop {
     fn poll_update(&mut self, ctx: &egui::Context) {
         let finished = match &self.update {
             Some(UpdateJob::Check { worker, .. }) => worker.is_finished(),
-            Some(UpdateJob::Download(worker)) => worker.is_finished(),
+            Some(UpdateJob::Download(worker, _)) => worker.is_finished(),
             None => return,
         };
         if !finished {
@@ -1876,7 +1891,7 @@ impl Desktop {
                     Ok(None) => {}
                 }
             }
-            UpdateJob::Download(worker) => {
+            UpdateJob::Download(worker, _) => {
                 self.available_update = None;
                 let result = worker
                     .join()
