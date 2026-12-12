@@ -13,24 +13,34 @@ static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy)]
-pub(crate) struct Log(u64);
+pub(crate) struct Log(u64, bool);
 
 impl Log {
     pub(crate) fn new() -> Self {
-        Self(NEXT_SESSION.fetch_add(1, Ordering::Relaxed))
+        Self(NEXT_SESSION.fetch_add(1, Ordering::Relaxed), false)
+    }
+
+    pub(crate) fn service() -> Self {
+        Self(NEXT_SESSION.fetch_add(1, Ordering::Relaxed), true)
     }
 
     fn write(self, action: &str, details: std::fmt::Arguments<'_>) {
-        let Ok(directory) = crate::profiles::Profiles::directory() else {
-            return;
+        // The service runs as SYSTEM. Only emit timings here, never profile data.
+        let (directory, stem) = if self.1 {
+            let Ok(exe) = std::env::current_exe() else { return };
+            let Some(parent) = exe.parent() else { return };
+            (parent.to_owned(), "vpn-service-timing")
+        } else {
+            let Ok(directory) = crate::profiles::Profiles::directory() else { return };
+            (directory, "vpn-diagnostics")
         };
         let Ok(_lock) = FILE_LOCK.lock() else { return };
         if fs::create_dir_all(&directory).is_err() {
             return;
         }
-        let path = directory.join("vpn-diagnostics.log");
+        let path = directory.join(format!("{stem}.log"));
         if fs::metadata(&path).is_ok_and(|meta| meta.len() >= 1024 * 1024) {
-            let _ = fs::rename(&path, directory.join("vpn-diagnostics.previous.log"));
+            let _ = fs::rename(&path, directory.join(format!("{stem}.previous.log")));
         }
         if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
             let timestamp = SystemTime::now()

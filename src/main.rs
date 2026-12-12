@@ -422,6 +422,19 @@ impl Client {
         index: Option<usize>,
     ) -> Result<(), String> {
         let password_auth = profile.authentication == Authentication::Password;
+        if let Some(index) = index {
+            if profile.adapter_id.is_none() {
+                let id = vpn::new_adapter_id()?;
+                let mut updated = self.profiles.clone();
+                updated.entries[index].adapter_id = Some(id);
+                let selected = updated.selected == Some(index);
+                self.store(updated)?;
+                if selected {
+                    self.draft.adapter_id = Some(id);
+                }
+                profile.adapter_id = Some(id);
+            }
+        }
         let active_profile = ActiveProfile::new(&profile, index);
         self.tunnel = Some(match profile.mode {
             Mode::SystemVpn if profile.ipv4_routing.by_application => {
@@ -433,19 +446,6 @@ impl Client {
                 )?)
             }
             Mode::SystemVpn => {
-                if let Some(index) = index {
-                    if profile.adapter_id.is_none() {
-                        let id = vpn::new_adapter_id()?;
-                        let mut updated = self.profiles.clone();
-                        updated.entries[index].adapter_id = Some(id);
-                        let selected = updated.selected == Some(index);
-                        self.store(updated)?;
-                        if selected {
-                            self.draft.adapter_id = Some(id);
-                        }
-                        profile.adapter_id = Some(id);
-                    }
-                }
                 Connection::Vpn(Vpn::start(
                     profile.connection,
                     profile.name,
@@ -712,10 +712,10 @@ fn main() -> eframe::Result {
                         {
                             client.connect_profile(index)
                         }
-                        _ => Err("Выберите сохранённый профиль System VPN.".into()),
+                        _ => Err("Выберите сохранённый профиль SSH (VPN).".into()),
                     }
                 } else {
-                    Err("Windows запустила клиент под другой учётной записью. Для System VPN используйте права администратора в своей учётной записи.".into())
+                    Err("Windows запустила клиент под другой учётной записью. Для SSH (VPN) используйте права администратора в своей учётной записи.".into())
                 };
                 client.report(result, None);
             }

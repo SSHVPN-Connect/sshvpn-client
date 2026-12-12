@@ -2,7 +2,6 @@ use crate::profiles::Ipv4Prefix;
 use crate::tunnel::{ssh_command, ssh_error, system_program, Profile};
 use crate::tunnel_job::TunnelJob;
 use crate::vpn_log::Log;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use std::collections::HashMap;
 use std::env;
 use std::io::{self, BufReader, Read, Write};
@@ -15,9 +14,15 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    CreateIpForwardEntry2, DeleteIpForwardEntry2, InitializeIpForwardEntry, MIB_IPFORWARD_ROW2,
+    ConvertInterfaceAliasToLuid, CreateIpForwardEntry2, DeleteIpForwardEntry2, GetBestRoute2,
+    GetIpForwardEntry2, InitializeIpForwardEntry, MIB_IPFORWARD_ROW2,
+    DeleteUnicastIpAddressEntry, MIB_UNICASTIPADDRESS_ROW, CreateUnicastIpAddressEntry,
+    InitializeUnicastIpAddressEntry, GetIpInterfaceEntry, SetIpInterfaceEntry, MIB_IPINTERFACE_ROW,
+    ConvertInterfaceIndexToLuid, ConvertInterfaceLuidToGuid, DNS_INTERFACE_SETTINGS,
+    DNS_INTERFACE_SETTINGS_VERSION1, DNS_SETTING_NAMESERVER,
 };
 use windows_sys::Win32::Networking::WinSock::{
+    AF_INET6, IN6_ADDR, IN6_ADDR_0, SOCKADDR_IN6, IpDadStatePreferred,
     AF_INET, IN_ADDR, IN_ADDR_0, MIB_IPPROTO_NETMGMT, SOCKADDR_IN, SOCKADDR_INET,
 };
 
@@ -27,7 +32,7 @@ const MULTI_HELLO: &[u8; 8] = b"SSHVPN2\n";
 const INVITED_VPN_COMMAND: &str = "ssh-tunnel-vpn-v2";
 const OWNER_VPN_COMMAND: &str = r#"set -eu
 if [ "$(id -u)" -ne 0 ]; then
-    echo 'System VPN requires an SSH login as root.' >&2
+    echo 'Для SSH (VPN) нужен вход по SSH от имени root.' >&2
     exit 1
 fi
 exec /usr/local/libexec/ssh-tunnel-vpn --multi"#;
@@ -64,12 +69,7 @@ pub(crate) fn new_adapter_id() -> Result<u128, String> {
     Ok(u128::from_be_bytes(bytes))
 }
 
-fn name_adapter(
-    adapter: &wintun::Adapter,
-    index: u32,
-    profile: &str,
-    ip: Ipv4Addr,
-) -> Result<(), String> {
+fn adapter_label(profile: &str, ip: Ipv4Addr) -> String {
     let mut label = String::new();
     let mut units = 0;
     for ch in profile.trim().chars() {
@@ -89,28 +89,19 @@ fn name_adapter(
     } else {
         label
     };
-    let name = format!("{label} — {ip}");
-    let suffix = adapter.get_guid() as u32;
-    let duplicate_name = format!("{name} ({suffix:08x})");
-    let current = adapter.get_name().map_err(|error| error.to_string())?;
-    if current == name || current == duplicate_name {
-        return Ok(());
+    format!("{label} — {ip}")
+}
+
+fn available_name(profile: &str, ip: Ipv4Addr, id: u128) -> Result<String, String> {
+    let name = adapter_label(profile, ip);
+    for candidate in [name.clone(), format!("{name} ({:08x})", id as u32), format!("SSH Tunnel VPN {id:032x}")] {
+        let wide: Vec<u16> = candidate.encode_utf16().chain(Some(0)).collect();
+        let mut luid = Default::default();
+        if unsafe { ConvertInterfaceAliasToLuid(wide.as_ptr(), &mut luid) } != 0 {
+            return Ok(candidate);
+        }
     }
-    // Encode the user-supplied display text instead of interpolating it into PowerShell code.
-    let encoded = STANDARD.encode(&name);
-    powershell(&format!(
-        r"
-        $name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}'))
-        $adapters = @(Get-NetAdapter -IncludeHidden)
-        $adapter = $adapters | Where-Object {{ $_.ifIndex -eq {index} }} | Select-Object -First 1
-        if (!$adapter) {{ throw 'Wintun adapter not found' }}
-        if ($adapters | Where-Object {{ $_.ifIndex -ne {index} -and $_.Name -eq $name }}) {{
-            $name += ' ({suffix:08x})'
-        }}
-        Rename-NetAdapter -InputObject $adapter -NewName $name -Confirm:$false
-        "
-    ))
-    .map(|_| ())
+    Err("Имя сетевого адаптера уже используется.".into())
 }
 
 pub struct Vpn {
@@ -154,7 +145,7 @@ impl Vpn {
                 let result = (|| {
                     let job = job.as_ref().map_err(|error| format!("Could not configure VPN SSH process cleanup: {error}"))?;
                     let prefixes = if let Some(directory) = &ru_cache {
-                        let regions = log.step("load_ru_ranges", || crate::ru_ranges::load(directory))?;
+                        let regions = log.step("load_ru_ranges", || crate::ru_ranges::load_cancellable(directory, &worker_cancelled))?;
                         if let Some(routes) = &split {
                             regions.validate_included(routes)?;
                             None
@@ -164,13 +155,14 @@ impl Vpn {
                     } else {
                         None
                     };
+                    if worker_cancelled.load(Ordering::Acquire) { return Ok(()); }
                     let ip = log.step("resolve_endpoint", || (profile.server.as_str(), 22).to_socket_addrs())
                         .map_err(|e| e.to_string())?
                         .find_map(|address| match address.ip() {
                             std::net::IpAddr::V4(ip) => Some(ip),
                             _ => None,
                         })
-                        .ok_or("System VPN requires an IPv4 SSH endpoint.")?;
+                        .ok_or("Для SSH (VPN) нужен IPv4-адрес SSH-сервера.")?;
                     if split.as_ref().is_some_and(|routes| routes.iter().any(|route| route.is_host() && route.contains(ip))) {
                         return Err("Удалите адрес SSH-сервера /32 из CIDR-списка: соединение с сервером должно идти напрямую.".into());
                     }
@@ -242,6 +234,12 @@ impl Vpn {
                         })?)
                     };
                     worker_ready = true;
+                    if worker_cancelled.load(Ordering::Acquire) {
+                        return match network {
+                            Network::Local(network) => network.stop(&adapters, log),
+                            Network::Service(network) => network.stop(),
+                        };
+                    }
                     if let Some(trace) = connecting.take() {
                         trace.finish("ready");
                     }
@@ -256,7 +254,7 @@ impl Vpn {
                         Network::Local(network) => network.stop(&adapters, log),
                         Network::Service(network) => log.step("stop_vpn_service", || network.stop()),
                     };
-                    result.and(graceful).and(cleanup)
+                    cleanup.and(result).and(graceful)
                 })();
                 if let Some(trace) = connecting {
                     trace.finish(if worker_cancelled.load(Ordering::Acquire) { "cancelled" } else { "failed" });
@@ -523,12 +521,15 @@ impl WindowsTunnel {
         worker_cancelled: &AtomicBool,
         log: Log,
     ) -> Result<Self, String> {
-        let adapter = if let Some(adapter) = adapter_id.and_then(|id| adapters.remove(id)) {
+        let cached = adapter_id.and_then(|id| adapters.remove(id)).filter(|adapter| {
+            adapter.get_name().is_ok_and(|name| name == adapter_label(profile_name, ip))
+        });
+        let adapter = if let Some(adapter) = cached {
             log.step("reuse_wintun_adapter", || Ok::<_, String>(adapter))?
         } else {
             log.step("create_wintun_adapter", || {
             let id = adapter_id.map_or_else(new_adapter_id, Ok)?;
-            let name = format!("SSH Tunnel VPN {id:032x}");
+            let name = available_name(profile_name, ip, id)?;
             // The crate gives adapter-creation failures a generic message.
             unsafe { windows_sys::Win32::Foundation::SetLastError(0) };
             let adapter_result =
@@ -546,9 +547,6 @@ impl WindowsTunnel {
           })?
         };
         let index = adapter.get_adapter_index().map_err(|e| e.to_string())?;
-        let _ = log.step("name_wintun_adapter", || {
-            name_adapter(&adapter, index, profile_name, ip)
-        });
         let session = log
             .step("start_wintun_session", || {
                 adapter.start_session(wintun::MIN_RING_CAPACITY * 16)
@@ -578,7 +576,7 @@ impl WindowsTunnel {
             full_tunnel,
         } = self;
         let cleanup = log.step("remove_routes", || {
-            routes.remove_session_config(client_address, full_tunnel)
+            routes.remove_session_config(client_address, full_tunnel, log)
         });
         drop(routes);
         drop(session);
@@ -594,7 +592,7 @@ impl WindowsTunnel {
 struct Routes {
     index: u32,
     server: Ipv4Addr,
-    bypass: Option<(u32, Ipv4Addr, u32)>,
+    bypass: Option<MIB_IPFORWARD_ROW2>,
     filtered: Vec<MIB_IPFORWARD_ROW2>,
 }
 
@@ -612,6 +610,87 @@ fn ipv4_socket(address: Ipv4Addr) -> SOCKADDR_INET {
     }
 }
 
+fn ipv6_socket(ip: std::net::Ipv6Addr) -> SOCKADDR_INET {
+    SOCKADDR_INET {
+        Ipv6: SOCKADDR_IN6 {
+            sin6_family: AF_INET6,
+            sin6_addr: IN6_ADDR { u: IN6_ADDR_0 { Byte: ip.octets() } },
+            ..Default::default()
+        },
+    }
+}
+
+const VPN_V6: std::net::Ipv6Addr = std::net::Ipv6Addr::new(0xfd53, 0x5353, 0x4856, 0, 0, 0, 0, 2);
+
+fn ipv6_route(index: u32) -> MIB_IPFORWARD_ROW2 {
+    let mut row = MIB_IPFORWARD_ROW2::default();
+    unsafe { InitializeIpForwardEntry(&mut row) };
+    row.InterfaceIndex = index;
+    row.DestinationPrefix.Prefix = ipv6_socket(std::net::Ipv6Addr::new(0x2000,0,0,0,0,0,0,0));
+    row.DestinationPrefix.PrefixLength = 3;
+    row.NextHop = ipv6_socket(std::net::Ipv6Addr::UNSPECIFIED);
+    row.Protocol = MIB_IPPROTO_NETMGMT;
+    row.Metric = 1;
+    row
+}
+
+fn check_network(status: u32, action: &str) -> Result<(), String> {
+    if status == 0 { Ok(()) } else {
+        Err(format!("{action}: {}", io::Error::from_raw_os_error(status as i32)))
+    }
+}
+
+fn add_address(index: u32, address: SOCKADDR_INET, prefix: u8) -> Result<(), String> {
+    let mut row = MIB_UNICASTIPADDRESS_ROW::default();
+    unsafe { InitializeUnicastIpAddressEntry(&mut row) };
+    row.InterfaceIndex = index;
+    row.Address = address;
+    row.OnLinkPrefixLength = prefix;
+    row.DadState = IpDadStatePreferred;
+    check_network(unsafe { CreateUnicastIpAddressEntry(&row) }, "Не удалось назначить адрес VPN")
+}
+
+fn configure_interface(index: u32, address: Ipv4Addr) -> Result<(), String> {
+    let mut interface = MIB_IPINTERFACE_ROW {
+        Family: AF_INET, InterfaceIndex: index, ..Default::default()
+    };
+    check_network(unsafe { GetIpInterfaceEntry(&mut interface) }, "Не удалось прочитать параметры VPN")?;
+    interface.NlMtu = MTU as u32;
+    interface.UseAutomaticMetric = false;
+    interface.Metric = 4;
+    interface.SitePrefixLength = 0;
+    check_network(unsafe { SetIpInterfaceEntry(&mut interface) }, "Не удалось настроить адаптер VPN")?;
+    add_address(index, ipv4_socket(address), 30)
+}
+
+fn set_dns(index: u32, enable: bool) -> Result<(), String> {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows_sys::core::GUID;
+    // iphlpapi is already imported. Resolve this newer API at runtime for older Windows 10.
+    let module = unsafe { GetModuleHandleW(windows_sys::w!("iphlpapi.dll")) };
+    if !module.is_null() {
+        if let Some(proc) = unsafe { GetProcAddress(module, c"SetInterfaceDnsSettings".as_ptr().cast()) } {
+            type SetDns = unsafe extern "system" fn(GUID, *const DNS_INTERFACE_SETTINGS) -> u32;
+            let set: SetDns = unsafe { std::mem::transmute(proc) };
+            let mut luid = Default::default();
+            let mut guid = GUID::from_u128(0);
+            check_network(unsafe { ConvertInterfaceIndexToLuid(index, &mut luid) }, "VPN LUID")?;
+            check_network(unsafe { ConvertInterfaceLuidToGuid(&luid, &mut guid) }, "VPN GUID")?;
+            let value = if enable { "1.1.1.1,1.0.0.1" } else { "" };
+            let mut servers: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
+            let settings = DNS_INTERFACE_SETTINGS {
+                Version: DNS_INTERFACE_SETTINGS_VERSION1,
+                Flags: DNS_SETTING_NAMESERVER as u64,
+                NameServer: servers.as_mut_ptr(),
+                ..Default::default()
+            };
+            if unsafe { set(guid, &settings) } == 0 { return Ok(()); }
+        }
+    }
+    let option = if enable { "-ServerAddresses @('1.1.1.1','1.0.0.1')" } else { "-ResetServerAddresses" };
+    powershell(&format!("Set-DnsClientServerAddress -InterfaceIndex {index} {option}")).map(|_| ())
+}
+
 impl Routes {
     fn new(index: u32, server: Ipv4Addr) -> Self {
         Self {
@@ -622,27 +701,47 @@ impl Routes {
         }
     }
 
-    fn ensure_bypass(&mut self) -> Result<(), String> {
-        let server = self.server;
-        let route = powershell(&format!(
-            "$r = Find-NetRoute -RemoteIPAddress '{server}' | Where-Object {{ $_.DestinationPrefix }} | Select-Object -First 1; if (!$r) {{ throw 'No physical route to SSH server' }}; [Console]::WriteLine(('{{0}} {{1}}' -f $r.InterfaceIndex,$r.NextHop))"
-        ))?;
-        let (physical, hop) = route
-            .trim()
-            .split_once(' ')
-            .ok_or("Invalid Windows route output.")?;
-        let physical: u32 = physical
-            .parse()
-            .map_err(|_| "Invalid physical interface index.")?;
-        let hop: Ipv4Addr = hop.parse().map_err(|_| "Invalid physical next hop.")?;
-        let metric = 427;
-        // Add a route only when there is no pre-existing host-specific route.
-        let added = powershell(&format!(
-            "if (!(Get-NetRoute -DestinationPrefix '{server}/32' -ErrorAction SilentlyContinue)) {{ New-NetRoute -DestinationPrefix '{server}/32' -InterfaceIndex {physical} -NextHop '{hop}' -RouteMetric {metric} -PolicyStore ActiveStore | Out-Null; [Console]::WriteLine('added') }}"
-        ))?;
-        if added.trim() == "added" {
-            self.bypass = Some((physical, hop, metric));
+    fn best_path(server: Ipv4Addr) -> Result<MIB_IPFORWARD_ROW2, String> {
+        let mut best = MIB_IPFORWARD_ROW2::default();
+        let mut source = SOCKADDR_INET::default();
+        let destination = ipv4_socket(server);
+        let status = unsafe {
+            GetBestRoute2(std::ptr::null(), 0, std::ptr::null(), &destination, 0, &mut best, &mut source)
+        };
+        if status != 0 {
+            return Err(format!("Нет маршрута до SSH-сервера: {}", io::Error::from_raw_os_error(status as i32)));
         }
+        Ok(best)
+    }
+
+    fn bypass_row(server: Ipv4Addr, best: &MIB_IPFORWARD_ROW2) -> Option<MIB_IPFORWARD_ROW2> {
+        // Never take ownership of an existing host route.
+        if best.DestinationPrefix.PrefixLength == 32 {
+            return None;
+        }
+        let mut row = MIB_IPFORWARD_ROW2::default();
+        unsafe { InitializeIpForwardEntry(&mut row) };
+        row.InterfaceLuid = best.InterfaceLuid;
+        row.InterfaceIndex = best.InterfaceIndex;
+        row.NextHop = best.NextHop;
+        row.DestinationPrefix.Prefix = ipv4_socket(server);
+        row.DestinationPrefix.PrefixLength = 32;
+        row.Metric = 427;
+        row.Protocol = MIB_IPPROTO_NETMGMT;
+        Some(row)
+    }
+
+    fn ensure_bypass(&mut self) -> Result<(), String> {
+        let best = Self::best_path(self.server)?;
+        if best.InterfaceIndex == self.index {
+            return Err("Маршрут до SSH-сервера проходит через сам VPN.".into());
+        }
+        let Some(row) = Self::bypass_row(self.server, &best) else { return Ok(()) };
+        let status = unsafe { CreateIpForwardEntry2(&row) };
+        if status != 0 {
+            return Err(format!("Не удалось создать маршрут SSH: {}", io::Error::from_raw_os_error(status as i32)));
+        }
+        self.bypass = Some(row);
         Ok(())
     }
 
@@ -658,103 +757,100 @@ impl Routes {
         if split.is_none_or(|routes| routes.iter().any(|route| route.contains(self.server))) {
             log.step("configure_ssh_bypass", || self.ensure_bypass())?;
         }
-        let mut script = format!(
-            r"
-            New-NetIPAddress -InterfaceIndex {index} -IPAddress {client_address} -PrefixLength 30 -PolicyStore ActiveStore | Out-Null;
-            Set-NetIPInterface -InterfaceIndex {index} -AddressFamily IPv4 -NlMtuBytes {MTU} -InterfaceMetric 4 -PolicyStore ActiveStore;
-            "
-        );
-        if let Some(prefixes) = split {
-            use std::fmt::Write as _;
-            for prefix in prefixes {
-                writeln!(script, "New-NetRoute -InterfaceIndex {index} -DestinationPrefix '{prefix}' -NextHop '0.0.0.0' -RouteMetric 1 -PolicyStore ActiveStore | Out-Null;").expect("format into String");
-            }
-        } else {
-            script.push_str(&format!(r"
-            Set-DnsClientServerAddress -InterfaceIndex {index} -ServerAddresses @('1.1.1.1','1.0.0.1');
-            New-NetIPAddress -InterfaceIndex {index} -IPAddress 'fd53:5353:4856::2' -PrefixLength 64 -PolicyStore ActiveStore | Out-Null;
-            New-NetRoute -InterfaceIndex {index} -DestinationPrefix '2000::/3' -NextHop '::' -RouteMetric 1 -PolicyStore ActiveStore | Out-Null;
-            "));
-            if filtered.is_none() {
-                script.push_str(&format!(r"
-                New-NetRoute -InterfaceIndex {index} -DestinationPrefix '0.0.0.0/1' -NextHop '0.0.0.0' -RouteMetric 1 -PolicyStore ActiveStore | Out-Null;
-                New-NetRoute -InterfaceIndex {index} -DestinationPrefix '128.0.0.0/1' -NextHop '0.0.0.0' -RouteMetric 1 -PolicyStore ActiveStore | Out-Null;
-                "));
-            }
-        }
-        log.step("configure_windows_network", || powershell(&script))?;
-        if let Some(prefixes) = filtered {
-            log.step("apply_filtered_routes", || {
-                for &(address, length) in prefixes {
-                    if cancelled.load(Ordering::Acquire) {
-                        return Err("Подключение отменено.".into());
-                    }
-                    if length == 32 && address == self.server {
-                        continue;
-                    }
-                    let mut row = MIB_IPFORWARD_ROW2::default();
-                    // Windows supplies the route lifetimes and other default fields.
-                    unsafe { InitializeIpForwardEntry(&mut row) };
-                    row.InterfaceIndex = index;
-                    row.DestinationPrefix.Prefix = ipv4_socket(address);
-                    row.DestinationPrefix.PrefixLength = length;
-                    row.NextHop = ipv4_socket(Ipv4Addr::UNSPECIFIED);
-                    row.Metric = 1;
-                    row.Protocol = MIB_IPPROTO_NETMGMT;
-                    let result = unsafe { CreateIpForwardEntry2(&row) };
-                    if result != 0 {
-                        return Err(format!(
-                            "Не удалось добавить маршрут {address}/{length}: {}",
-                            io::Error::from_raw_os_error(result as i32)
-                        ));
-                    }
-                    self.filtered.push(row);
-                }
-                Ok(())
+        log.step("configure_windows_network", || configure_interface(index, client_address))?;
+        if split.is_none() {
+            log.step("configure_ipv6", || {
+                add_address(index, ipv6_socket(VPN_V6), 64)?;
+                check_network(unsafe { CreateIpForwardEntry2(&ipv6_route(index)) }, "Не удалось настроить маршрут IPv6")
             })?;
+            log.step("configure_dns", || set_dns(index, true))?;
         }
-        Ok(())
+        let split_rows = split.map(|routes| routes.iter().map(|prefix| prefix.parts()).collect::<Vec<_>>());
+        let defaults = [(Ipv4Addr::UNSPECIFIED, 1), (Ipv4Addr::new(128, 0, 0, 0), 1)];
+        let prefixes = split_rows.as_deref().or(filtered).unwrap_or(&defaults);
+        self.filtered.reserve(prefixes.len());
+        log.step("apply_ipv4_routes", || {
+            for &(address, length) in prefixes {
+                if cancelled.load(Ordering::Acquire) {
+                    return Err("Подключение отменено.".into());
+                }
+                if length == 32 && address == self.server {
+                    continue;
+                }
+                let mut row = MIB_IPFORWARD_ROW2::default();
+                // Windows supplies the route lifetimes and other default fields.
+                unsafe { InitializeIpForwardEntry(&mut row) };
+                row.InterfaceIndex = index;
+                row.DestinationPrefix.Prefix = ipv4_socket(address);
+                row.DestinationPrefix.PrefixLength = length;
+                row.NextHop = ipv4_socket(Ipv4Addr::UNSPECIFIED);
+                row.Metric = 1;
+                row.Protocol = MIB_IPPROTO_NETMGMT;
+                let result = unsafe { CreateIpForwardEntry2(&row) };
+                if result != 0 {
+                    return Err(format!(
+                        "Не удалось добавить маршрут {address}/{length}: {}",
+                        io::Error::from_raw_os_error(result as i32)
+                    ));
+                }
+                self.filtered.push(row);
+            }
+            Ok(())
+        })
     }
 
     fn remove_session_config(
         &mut self,
         address: Ipv4Addr,
         full_tunnel: bool,
+        log: Log,
     ) -> Result<(), String> {
         let index = self.index;
-        self.remove_filtered_routes();
-        let mut script = format!(
-            "Get-NetRoute -InterfaceIndex {index} -PolicyStore ActiveStore | Where-Object {{ $_.RouteMetric -eq 1 }} | Remove-NetRoute -Confirm:$false;
-             Remove-NetIPAddress -InterfaceIndex {index} -IPAddress '{address}' -PolicyStore ActiveStore -Confirm:$false;"
-        );
-        if full_tunnel {
-            script.push_str(&format!(
-                "Remove-NetIPAddress -InterfaceIndex {index} -IPAddress 'fd53:5353:4856::2' -PolicyStore ActiveStore -Confirm:$false;
-                 Set-DnsClientServerAddress -InterfaceIndex {index} -ResetServerAddresses;"
-            ));
-        }
-        // Clean up the direct SSH exception even if clearing the tunnel interface fails.
-        let result = powershell(&script);
-        result.and(self.remove()).map(|_| ())
+        // Restore IPv4 connectivity before waiting for DNS and the IPv6 guard.
+        let routes = log.step("remove_ipv4_routes", || self.remove());
+        let remove_address = |address| {
+            let entry = MIB_UNICASTIPADDRESS_ROW {
+                InterfaceIndex: index, Address: address, ..Default::default()
+            };
+            Self::deleted(unsafe { DeleteUnicastIpAddressEntry(&entry) }, "адрес VPN")
+        };
+        let ipv4 = remove_address(ipv4_socket(address));
+        if !full_tunnel { return routes.and(ipv4); }
+        let dns = log.step("reset_dns", || set_dns(index, false));
+        let ipv6 = log.step("remove_ipv6", || {
+            let route = Self::deleted(unsafe { DeleteIpForwardEntry2(&ipv6_route(index)) }, "маршрут IPv6");
+            route.and(remove_address(ipv6_socket(VPN_V6)))
+        });
+        routes.and(ipv4).and(dns).and(ipv6)
     }
 
-    fn remove_filtered_routes(&mut self) {
-        for row in self.filtered.drain(..).rev() {
-            // The adapter also releases its routes when it is closed.
-            unsafe { DeleteIpForwardEntry2(&row) };
+    fn deleted(status: u32, kind: &str) -> Result<(), String> {
+        use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, ERROR_FILE_NOT_FOUND};
+        match status {
+            0 | ERROR_NOT_FOUND | ERROR_FILE_NOT_FOUND => Ok(()),
+            code => Err(format!("Не удалось удалить {kind}: {}", io::Error::from_raw_os_error(code as i32))),
         }
     }
 
     fn remove(&mut self) -> Result<(), String> {
-        self.remove_filtered_routes();
-        if let Some((index, hop, metric)) = self.bypass {
-            let server = self.server;
-            powershell(&format!(
-                "Get-NetRoute -DestinationPrefix '{server}/32' -InterfaceIndex {index} -NextHop '{hop}' -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object {{ $_.RouteMetric -eq {metric} }} | Remove-NetRoute -Confirm:$false"
-            ))?;
+        let mut result = Ok(());
+        for row in self.filtered.drain(..).rev() {
+            let status = unsafe { DeleteIpForwardEntry2(&row) };
+            if result.is_ok() {
+                result = Self::deleted(status, "маршрут IPv4");
+            }
+        }
+        if let Some(mut row) = self.bypass {
+            let metric = row.Metric;
+            let mut status = unsafe { GetIpForwardEntry2(&mut row) };
+            // Only delete the same route if it still has our metric and protocol.
+            if status == 0 && row.Metric == metric && row.Protocol == MIB_IPPROTO_NETMGMT {
+                status = unsafe { DeleteIpForwardEntry2(&row) };
+            }
+            Self::deleted(status, "маршрут SSH")?;
             self.bypass = None;
         }
-        Ok(())
+        result
     }
 }
 
@@ -764,7 +860,48 @@ impl Drop for Routes {
     }
 }
 
+// Read both pipes concurrently so large replies cannot block cancellation.
+pub(crate) fn bounded_output(mut process: Child, timeout: Duration, cancel: &AtomicBool) -> Result<std::process::Output, String> {
+    fn drain(mut stream: impl Read + Send + 'static) -> JoinHandle<io::Result<Vec<u8>>> {
+        thread::spawn(move || {
+            let mut data = Vec::new();
+            stream.read_to_end(&mut data)?;
+            Ok(data)
+        })
+    }
+    let stdout = drain(process.stdout.take().expect("piped stdout"));
+    let stderr = drain(process.stderr.take().expect("piped stderr"));
+    let start = Instant::now();
+    loop {
+        let cancelled = cancel.load(Ordering::Acquire);
+        if cancelled || start.elapsed() >= timeout {
+            let _ = process.kill();
+            let _ = process.wait();
+            return Err(if cancelled { "Подключение отменено." } else { "Превышено время выполнения команды Windows." }.into());
+        }
+        match process.try_wait() {
+            Ok(Some(_)) if !stdout.is_finished() || !stderr.is_finished() => thread::sleep(Duration::from_millis(5)),
+            Ok(Some(status)) => {
+                let read = |handle: JoinHandle<io::Result<Vec<u8>>>| handle.join()
+                    .map_err(|_| "Ошибка чтения ответа Windows.".to_owned())?
+                    .map_err(|error| error.to_string());
+                return Ok(std::process::Output { status, stdout: read(stdout)?, stderr: read(stderr)? });
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(error) => {
+                let _ = process.kill();
+                let _ = process.wait();
+                return Err(error.to_string());
+            }
+        }
+    }
+}
+
 pub(crate) fn powershell(script: &str) -> Result<String, String> {
+    powershell_timeout(script, Duration::from_secs(20))
+}
+
+pub(crate) fn powershell_timeout(script: &str, timeout: Duration) -> Result<String, String> {
     let bootstrap = r"
         [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -785,15 +922,14 @@ pub(crate) fn powershell(script: &str) -> Result<String, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let write = process
-        .stdin
-        .take()
-        .expect("piped PowerShell stdin")
-        .write_all(script.as_bytes());
-    let output = process.wait_with_output().map_err(|e| e.to_string())?;
+    let mut input = process.stdin.take().expect("piped PowerShell stdin");
+    let bytes = script.as_bytes().to_owned();
+    let writer = thread::spawn(move || input.write_all(&bytes));
+    let output = bounded_output(process, timeout, &AtomicBool::new(false))?;
+    let write = writer.join().map_err(|_| "Ошибка передачи команды PowerShell.")?;
     if !output.status.success() {
         return Err(format!(
-            "Windows network configuration failed: {}",
+            "Ошибка PowerShell: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
@@ -842,6 +978,56 @@ mod tests {
             let stream = [MULTI_HELLO.as_slice(), &address].concat();
             assert!(read_greeting(&mut stream.as_slice()).is_err());
         }
+    }
+
+    #[test]
+    fn ipv6_guard_uses_the_same_keys_for_setup_and_cleanup() {
+        let row = ipv6_route(77);
+        assert_eq!(row.InterfaceIndex, 77);
+        assert_eq!(row.DestinationPrefix.PrefixLength, 3);
+        assert_eq!(unsafe { row.DestinationPrefix.Prefix.Ipv6.sin6_addr.u.Byte }, "2000::".parse::<std::net::Ipv6Addr>().unwrap().octets());
+        assert_eq!(unsafe { row.NextHop.Ipv6.sin6_addr.u.Byte }, [0;16]);
+        assert_eq!(VPN_V6.to_string(), "fd53:5353:4856::2");
+        assert!(Routes::deleted(0, "test").is_ok());
+        assert!(Routes::deleted(5, "test").is_err());
+    }
+
+    #[test]
+    fn bypass_preserves_existing_routes_and_uses_physical_gateway() {
+        let mut path = Routes::best_path(Ipv4Addr::LOCALHOST).unwrap();
+        let server = Ipv4Addr::new(192, 0, 2, 1);
+        path.DestinationPrefix.PrefixLength = 32;
+        assert!(Routes::bypass_row(server, &path).is_none());
+        path.DestinationPrefix.PrefixLength = 0;
+        path.NextHop = ipv4_socket(Ipv4Addr::new(192, 0, 2, 254));
+        let row = Routes::bypass_row(server, &path).unwrap();
+        assert_eq!(row.InterfaceIndex, path.InterfaceIndex);
+        assert_eq!(row.DestinationPrefix.PrefixLength, 32);
+        assert_eq!(unsafe { row.NextHop.Ipv4.sin_addr.S_un.S_addr }.to_ne_bytes(), [192, 0, 2, 254]);
+        assert_eq!(unsafe { row.DestinationPrefix.Prefix.Ipv4.sin_addr.S_un.S_addr }.to_ne_bytes(), server.octets());
+    }
+
+    #[test]
+    fn adapter_name_is_sanitized_before_creation() {
+        assert_eq!(adapter_label(" Дом/ПК ", Ipv4Addr::LOCALHOST), "Дом ПК — 127.0.0.1");
+        assert!(available_name("Дом", Ipv4Addr::LOCALHOST, 42).unwrap().starts_with("Дом"));
+    }
+
+    #[test]
+    fn cancelled_download_worker_stops_its_child() {
+        let child = Command::new(system_program("cmd.exe").unwrap())
+            .creation_flags(0x0800_0000)
+            .args(["/d", "/c", "set /p input="])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        assert!(bounded_output(child, Duration::from_secs(30), &AtomicBool::new(true))
+            .unwrap_err().contains("отменено"));
+    }
+
+    #[test]
+    fn powershell_stops_at_deadline() {
+        let start = Instant::now();
+        assert!(powershell_timeout("Start-Sleep -Seconds 30", Duration::from_millis(180)).unwrap_err().contains("Превышено"));
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

@@ -76,14 +76,14 @@ impl Request {
             || self
                 .split
                 .as_ref()
-                .is_some_and(|routes| routes.len() > 1024)
+                .is_some_and(|routes| routes.len() > crate::profiles::MAX_ROUTES)
             || self.filtered.as_ref().is_some_and(|routes| {
                 self.split.is_some()
                     || routes.len() > 32768
                     || routes.iter().any(|(_, bits)| *bits > 32)
             })
         {
-            return Err("Недопустимые параметры System VPN.".into());
+            return Err("Недопустимые параметры SSH (VPN).".into());
         }
         self.split
             .as_ref()
@@ -93,7 +93,7 @@ impl Request {
                     .map(|entry| {
                         Ipv4Prefix::parse(entry)
                             .filter(|prefix| !prefix.is_host() || !prefix.contains(self.server))
-                            .ok_or_else(|| "Недопустимый маршрут System VPN.".to_owned())
+                            .ok_or_else(|| "Недопустимый маршрут SSH (VPN).".to_owned())
                     })
                     .collect()
             })
@@ -191,7 +191,7 @@ impl Channel {
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    "Windows VPN service timeout",
+                    "Служба SSH Tunnel Network не ответила вовремя.",
                 ));
             }
             std::thread::sleep(POLL);
@@ -237,9 +237,14 @@ impl Channel {
         if payload.len() > MAX_REQUEST {
             return Err("Слишком большой список маршрутов VPN.".into());
         }
+        if cancelled.load(Ordering::Acquire) {
+            return Err("Подключение отменено.".into());
+        }
+        // Once submitted, let setup finish and pass the live channel to the
+        // disconnect worker so cancellation also waits for route cleanup.
         channel.send(&payload).map_err(|error| error.to_string())?;
         let status = channel
-            .wait(4096, Duration::from_secs(60), cancelled)
+            .wait(4096, Duration::from_secs(60), &STOP)
             .map_err(|error| error.to_string())?;
         if status != b"ok" {
             return Err(
@@ -284,15 +289,17 @@ impl Channel {
 
     pub(crate) fn stop(mut self) -> Result<(), String> {
         self.send(&[]).map_err(|error| error.to_string())?;
-        let deadline = Instant::now() + Duration::from_secs(3);
+        self.finish_stop(Duration::from_secs(50))
+    }
+
+    fn finish_stop(mut self, budget: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + budget;
         let status = loop {
             let timeout = deadline.saturating_duration_since(Instant::now());
             let status = match self.wait(4096, timeout, &STOP) {
                 Ok(status) => status,
                 Err(error) if error.kind() == io::ErrorKind::TimedOut => {
-                    // The service continues cleanup after the pipe deadline. The
-                    // local tunnel is already stopped, so do not show a false error.
-                    return Ok(());
+                    return Err("Служба VPN не подтвердила удаление маршрутов. Проверьте подключение к сети.".into());
                 }
                 Err(error) => return Err(error.to_string()),
             };
@@ -494,7 +501,7 @@ fn serve_connection(channel: &mut Channel, driver: &wintun::Wintun, adapters: &A
             }
         };
         let split = request.validated_routes()?;
-        let log = Log::new();
+        let log = Log::service();
         let network = WindowsTunnel::start(
             driver,
             adapters,
@@ -511,6 +518,9 @@ fn serve_connection(channel: &mut Channel, driver: &wintun::Wintun, adapters: &A
             .send(b"ok")
             .and_then(|()| pump(channel, &network, client_session));
         let cleanup = network.stop(adapters, log);
+        if let Some(id) = request.id {
+            let _ = log.step("release_adapter", || Ok::<_, String>(drop(adapters.remove(id))));
+        }
         relay.map_err(|error| error.to_string()).and(cleanup)
     })();
     let status = match &result {
@@ -533,7 +543,7 @@ fn serve_connection(channel: &mut Channel, driver: &wintun::Wintun, adapters: &A
 
 fn valid_app_paths(paths: &[String]) -> bool {
     !paths.is_empty()
-        && paths.len() <= 256
+        && paths.len() <= crate::profiles::MAX_APPS
         && paths.iter().all(|value| {
             let path = std::path::Path::new(value);
             value.len() <= 1024
@@ -731,14 +741,14 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
                 format!("Create the VPN named pipe: {error}"),
             )
         })?;
-        let adapters = AdapterCache::default();
         if let Some(path) = &startup_log {
             let _ = std::fs::remove_file(path);
         }
         report(handle, SERVICE_RUNNING, 0);
         while !STOP.load(Ordering::Acquire) {
             if channel.accept() {
-                serve_connection(&mut channel, &driver, &adapters);
+                // The service outlives profiles and cannot observe their deletion.
+                serve_connection(&mut channel, &driver, &AdapterCache::default());
                 unsafe { DisconnectNamedPipe(channel.handle()) };
             } else {
                 std::thread::sleep(Duration::from_millis(25));
@@ -809,11 +819,13 @@ mod tests {
         drop(client);
         assert_ne!(unsafe { DisconnectNamedPipe(server.handle()) }, 0);
         assert!(!server.accept());
-        let _second_client = OpenOptions::new()
+        let second_client = OpenOptions::new()
             .access_mode(CLIENT_ACCESS)
             .open(&name)
             .unwrap();
         assert!(server.accept());
+        let client = Channel { file: second_client };
+        assert!(client.finish_stop(Duration::ZERO).unwrap_err().contains("не подтвердила"));
     }
 
     fn request() -> Request {
@@ -831,7 +843,7 @@ mod tests {
     fn service_round_trips_a_profile_and_validates_routes() {
         let encoded = serde_json::to_vec(&ServiceRequest::System(request())).unwrap();
         let ServiceRequest::System(decoded) = serde_json::from_slice(&encoded).unwrap() else {
-            panic!("Expected a System VPN request");
+            panic!("Expected a SSH (VPN) request");
         };
         assert_eq!(decoded.id, Some(u128::MAX));
         assert_eq!(

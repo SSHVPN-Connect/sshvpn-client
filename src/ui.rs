@@ -53,6 +53,53 @@ pub(crate) fn error_color() -> Color32 {
     palette(0xffadb3, 0xa83141)
 }
 
+fn localized_notice(message: String) -> String {
+    if ENGLISH.get() {
+        if let Some((route, _)) = message.strip_prefix("В списке есть IP из РФ (").and_then(|s| s.split_once("). ")) {
+            return format!("The range {route} overlaps a Russian IP range. Turn off “Bypass Russian IPs” to add it.");
+        }
+        if let Some(details) = message.strip_prefix("Не удалось загрузить список IPv4 РФ. ") {
+            return format!("Could not download Russian IPv4 ranges. {details}");
+        }
+        return tr(&message).to_owned();
+    }
+    // Preserve OS and SSH diagnostics following the client's own message.
+    for (english, russian) in [
+        ("Enter a profile name.", "Введите имя профиля."),
+        ("Enter a local port between 1 and 65535.", "Введите локальный порт от 1 до 65535."),
+        ("Enter a server hostname or IP address.", "Введите доменное имя или IP-адрес сервера."),
+        ("Enter a valid SSH username.", "Введите корректное имя пользователя SSH."),
+        ("Select an existing private key file.", "Выберите существующий файл приватного ключа."),
+        ("Save or discard your changes before switching profiles.", "Сохраните или отмените изменения перед сменой профиля."),
+        ("Enter the SSH password and save the profile before connecting.", "Перед подключением введите пароль SSH и сохраните профиль."),
+        ("Invalid characters in SSH password or passphrase.", "Недопустимые символы в пароле SSH или пароле приватного ключа."),
+        ("Windows could not unlock this credential. Enter it again in Edit.", "Windows не удалось расшифровать пароль. Введите его заново в настройках профиля."),
+        ("Windows could not protect the SSH credential:", "Не удалось зашифровать пароль SSH:"),
+        ("Could not load saved profiles:", "Не удалось загрузить профили:"),
+        ("Could not save profiles:", "Не удалось сохранить профили:"),
+        ("Cannot use local address", "Недоступен локальный адрес"),
+        ("Install the Windows OpenSSH Client optional feature.", "Установите компонент Windows «Клиент OpenSSH»."),
+        ("Could not launch OpenSSH:", "Не удалось запустить OpenSSH:"),
+        ("Could not check SOCKS5 listener", "Не удалось проверить порт SOCKS5"),
+        ("SSH session ended", "Сеанс SSH завершён"),
+        ("SSH VPN stream ended", "Поток SSH (VPN) прерван"),
+        ("VPN session ended.", "Сеанс VPN завершён."),
+        ("VPN worker stopped.", "Обработка VPN прервана."),
+        ("VPN worker failed.", "Сбой обработки VPN."),
+        ("VPN cleanup worker stopped unexpectedly.", "Отключение VPN неожиданно прервано."),
+        ("VPN service worker failed", "Ошибка связи со службой VPN"),
+        ("VPN handshake:", "Установление соединения VPN:"),
+        ("Place the official x64 wintun.dll next to ssh-tunnel.exe.", "Отсутствует wintun.dll x64. Переустановите SSH Tunnel."),
+        ("Invalid IPv4 address assigned by the VPN server.", "VPN-сервер назначил неверный адрес IPv4."),
+        ("Unexpected VPN server handshake.", "Неожиданный ответ VPN-сервера."),
+    ] {
+        if let Some(detail) = message.strip_prefix(english) {
+            return format!("{russian}{detail}");
+        }
+    }
+    message
+}
+
 pub(crate) fn tr(label: &str) -> &str {
     if !ENGLISH.get() {
         return label;
@@ -60,6 +107,7 @@ pub(crate) fn tr(label: &str) -> &str {
     match label {
         "0.4.21 · Макет" => "0.4.21 · Preview",
         "Профили" => "Profiles",
+        "Сохраните или отмените изменения маршрутизации." => "Save or discard routing changes first.",
         "Новый профиль" => "New profile",
         "Поделиться" => "Share",
         "Туннель" => "Tunnel",
@@ -144,6 +192,42 @@ pub(crate) fn tr(label: &str) -> &str {
         "Пароль приватного ключа" => "Private key passphrase",
         "Активировать" => "Activate",
         "Поделиться доступом" => "Share access",
+        "Одноразовое приглашение действует 30 минут." => "This single-use invitation expires in 30 minutes.",
+        "Ввести данные SSH вручную" => "Enter SSH credentials manually",
+        "Отправьте приглашение только получателю." => "Share this invitation only with the intended recipient.",
+        "Приглашение создано." => "Invitation created.",
+        "Приглашение скопировано." => "Invitation copied.",
+        "Код от владельца" => "Code from the owner",
+        "Продолжить" => "Continue",
+        "Загружаем приглашения…" => "Loading invitations…",
+        "Нажмите «Обновить список», чтобы загрузить приглашения." => "Click “Refresh list” to load invitations.",
+        "Приглашение активировано. Режим можно выбрать рядом с кнопкой подключения." => "Invitation activated. Choose a mode next to the connection button.",
+        "Ключ не сохранился. Создайте новое приглашение." => "The key was not saved. Create a new invitation.",
+        "Закрыть доступ этому пользователю?" => "Revoke access for this user?",
+        "Удалить просроченное приглашение?" => "Delete the expired invitation?",
+        "Удалить запись пользователя без возможности восстановления?" => "Permanently delete this user record?",
+        "Восстановить доступ этому пользователю?" => "Restore access for this user?",
+        "Сервер обновлён." => "Server updated.",
+        "Доступ отозван." => "Access revoked.",
+        "Просроченное приглашение удалено." => "Expired invitation deleted.",
+        "Запись пользователя удалена." => "User record deleted.",
+        "Доступ восстановлен." => "Access restored.",
+        "Выберите сохранённый профиль владельца." => "Select a saved owner profile.",
+        "Папка профилей недоступна." => "The profiles folder is unavailable.",
+        "Операция с приглашением прервана." => "The invitation operation was interrupted.",
+        "Для выдачи приглашений нужен профиль SSH с пользователем root." => "Select a root SSH profile to create invitations.",
+        "Название профиля слишком длинное для приглашения." => "The profile name is too long for an invitation.",
+        "Сервер вернул неверную учётную запись или ключ." => "The server returned an invalid account or key.",
+        "Доступно в режимах «Весь IPv4-трафик» и «Список CIDR»." => "Available in All IPv4 traffic and CIDR list modes.",
+        "IP из списка РФ идут напрямую. Большой список маршрутов может влиять на производительность и увеличить время подключения." =>
+            "Traffic to Russian IP addresses bypasses the VPN. A large routing table may affect performance and increase connection time.",
+        "Настройки маршрутизации сохранены." => "Routing settings saved.",
+        "Не удалось прочитать список IPv4 РФ." => "Could not read the Russian IPv4 list.",
+        "Для сохранения дождитесь загрузки списка IPv4 РФ." => "Wait for the Russian IPv4 list to load before saving.",
+        "Список IPv4 РФ слишком большой." => "The Russian IPv4 list is too large.",
+        "Список IPv4 РФ должен быть в UTF-8." => "The Russian IPv4 list must use UTF-8.",
+        "Получен некорректный список IPv4." => "Invalid IPv4 list received.",
+        "Не найдена папка списка IPv4 РФ." => "Russian IPv4 list folder not found.",
         "Копировать" => "Copy",
         "Одноразовое · 30 минут" => "Single-use · 30 minutes",
         "Готово" => "Done",
@@ -435,6 +519,7 @@ struct Appearance {
     light: bool,
     english: bool,
     last: Option<(String, String)>,
+    last_id: Option<String>,
 }
 
 pub struct Desktop {
@@ -571,15 +656,29 @@ impl Desktop {
     }
 
     fn last_profile_index(&self) -> Option<usize> {
+        let entries = &self.client.profiles.entries;
+        if let Some(key) = &self.appearance.last_id {
+            let id = u128::from_str_radix(key, 16).ok()?;
+            return entries.iter().position(|p| p.adapter_id == Some(id));
+        }
         let (name, server) = self.appearance.last.as_ref()?;
-        self.client
-            .profiles
-            .entries
-            .iter()
-            .position(|profile| &profile.name == name && &profile.connection.server == server)
+        let mut matches = entries.iter().enumerate().filter(|(_, p)| &p.name == name && &p.connection.server == server);
+        let (index, _) = matches.next()?;
+        matches.next().is_none().then_some(index)
+    }
+
+    fn routing_dirty(&self) -> bool {
+        self.routing.as_ref().is_some_and(|r| r != &self.client.draft.ipv4_routing)
+    }
+
+    fn guard_routing(&mut self) -> bool {
+        if !self.routing_dirty() { return true; }
+        self.client.report(Err(tr("Сохраните или отмените изменения маршрутизации.").into()), None);
+        false
     }
 
     fn change_connection(&mut self, index: Option<usize>) {
+        if self.client.tunnel.is_none() && !self.guard_routing() { return; }
         let result = if self.client.tunnel.is_some() {
             self.client.toggle_connection()
         } else if let Some(index) = index {
@@ -592,6 +691,7 @@ impl Desktop {
     }
 
     fn new_profile(&mut self) {
+        if !self.guard_routing() { return; }
         if self.client.tunnel.is_some() {
             self.new_profile_editor = Some(self.client.new_profile_editor());
         } else {
@@ -824,6 +924,7 @@ impl Desktop {
         paint_menu_arrow(ui, rect);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
         if let Some(index) = select {
+            if selection != Some(index) && !self.guard_routing() { return; }
             let result = self.client.select(Some(index));
             if result.is_ok() {
                 if selection != Some(index) {
@@ -887,6 +988,7 @@ impl Desktop {
                     );
                 }
                 if can_change_mode && selected.is_some() && mode != self.client.draft.mode {
+                    if !self.guard_routing() { return; }
                     let result = self.client.set_mode(mode);
                     self.client.report(result, None);
                 }
@@ -1111,7 +1213,7 @@ impl Desktop {
                     Err(message.to_owned())
                 }
                 Some(Err(error)) => {
-                    ui.label(RichText::new(error).color(error_color()).size(12.0));
+                    ui.label(RichText::new(localized_notice(error.clone())).color(error_color()).size(12.0));
                     if compact_pill(ui, "Повторить", 108.0, false).clicked() {
                         self.ru_ranges = None;
                         ui.ctx().request_repaint();
@@ -1132,7 +1234,7 @@ impl Desktop {
                         .flatten()
                         .and_then(|routes| ranges.validate_included(&routes).err());
                     if let Some(message) = conflict {
-                        ui.label(RichText::new(&message).color(error_color()).size(12.0));
+                        ui.label(RichText::new(localized_notice(message.clone())).color(error_color()).size(12.0));
                         Err(message)
                     } else {
                         Ok(())
@@ -1471,8 +1573,8 @@ impl Desktop {
                         self.client
                             .report(Ok(()), Some("Установлена последняя версия."));
                     }
-                    Err(error) if !automatic => self.client.report(Err(error), None),
-                    _ => {}
+                    Err(error) => self.client.report(Err(error), None),
+                    Ok(None) => {}
                 }
             }
             UpdateJob::Download(worker) => {
@@ -1697,7 +1799,7 @@ impl Desktop {
             self.next_toast_id += 1;
             self.toasts.push(Toast {
                 id: self.next_toast_id,
-                message,
+                message: localized_notice(message),
                 error,
                 entered: now,
                 expires: now + motion + Duration::from_secs(if error { 8 } else { 5 }),
@@ -1847,6 +1949,10 @@ impl eframe::App for Desktop {
             } else {
                 if !was_ready && tunnel.is_ready() {
                     if let Some(profile) = &self.client.active_profile {
+                        self.appearance.last_id = profile.index
+                            .and_then(|i| self.client.profiles.entries.get(i))
+                            .and_then(|p| p.adapter_id)
+                            .map(|id| format!("{id:032x}"));
                         self.appearance.last = Some((profile.name.clone(), profile.server.clone()));
                         self.save_appearance();
                     }
@@ -1879,7 +1985,7 @@ pub(crate) fn dialog_frame() -> Frame {
 
 pub(crate) fn badge(ui: &mut Ui, label: &str, active: bool) -> Response {
     ui.add(
-        egui::Button::new(RichText::new(label).small().color(if active {
+        egui::Button::new(RichText::new(tr(label)).small().color(if active {
             mint()
         } else {
             accent()
@@ -2473,22 +2579,34 @@ fn segments(ui: &mut Ui, mode: &mut Mode, enabled: bool) {
     });
 }
 
-fn other_protocols_menu(ui: &mut Ui) {
+fn other_protocols_menu(ui: &mut Ui) -> Response {
     let label = tr("Другие протоколы");
     let button = egui::Button::new("")
         .min_size(vec2(152.0, 46.0))
         .corner_radius(10)
         .fill(rail())
         .stroke(Stroke::new(1.0_f32, border()));
-    let response = egui::menu::menu_custom_button(ui, button, |ui| {
-        ui.set_min_width(128.0);
-        ui.label(RichText::new(tr("В разработке")).size(11.0).color(muted()));
-        ui.separator();
-        for protocol in ["AWG", "Vless", "WG"] {
-            ui.label(RichText::new(protocol).size(12.0).color(muted()));
-        }
-    })
-    .response;
+    let response = ui.add(button);
+    let popup = ui.make_persistent_id("other_protocols_popup");
+    if response.clicked() {
+        ui.memory_mut(|memory| memory.toggle_popup(popup));
+    }
+    // Align the popup frame, not its padded content, with the button.
+    let mut anchor = response.clone();
+    anchor.rect = response.rect.translate(vec2(0.0, 4.0));
+    egui::popup::popup_below_widget(
+        ui,
+        popup,
+        &anchor,
+        egui::popup::PopupCloseBehavior::CloseOnClickOutside,
+        |ui| {
+            ui.label(RichText::new(tr("В разработке")).size(11.0).color(muted()));
+            ui.separator();
+            for protocol in ["AWG", "Vless", "WG"] {
+                ui.label(RichText::new(protocol).size(12.0).color(muted()));
+            }
+        },
+    );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     ui.painter().text(
         response.rect.left_center() + vec2(12.0, 0.0),
@@ -2498,6 +2616,7 @@ fn other_protocols_menu(ui: &mut Ui) {
         muted(),
     );
     paint_menu_arrow(ui, response.rect);
+    response
 }
 
 fn paint_menu_arrow(ui: &Ui, rect: Rect) {
@@ -2529,7 +2648,7 @@ fn ru_exclusion_control(ui: &mut Ui, routing: &mut crate::profiles::Ipv4Routing)
                             egui::WidgetType::Checkbox,
                             ui.is_enabled(),
                             routing.exclude_ru,
-                            "Исключение РФ Зоны",
+                            tr("Исключение РФ Зоны"),
                         )
                     });
                     let active = routing.exclude_ru;
@@ -2556,11 +2675,11 @@ fn ru_exclusion_control(ui: &mut Ui, routing: &mut crate::profiles::Ipv4Routing)
                 });
             });
         });
-        ui.label(RichText::new(if routing.by_application {
+        ui.label(RichText::new(tr(if routing.by_application {
             "Доступно в режимах «Весь IPv4-трафик» и «Список CIDR»."
         } else {
             "IP из списка РФ идут напрямую. Большой список маршрутов может влиять на производительность и увеличить время подключения."
-        }).color(muted()).size(12.0));
+        })).color(muted()).size(12.0));
     });
     before != routing.exclude_ru
 }
@@ -2773,6 +2892,48 @@ mod tests {
     }
 
     #[test]
+    fn english_share_and_bypass_render_in_english() {
+        let ctx = egui::Context::default();
+        let client = Client {
+            adapters: Default::default(),
+            directory: Ok(std::path::PathBuf::new()),
+            profiles: crate::Profiles::default(),
+            draft: crate::SavedProfile::default(),
+            local_port: "1080".into(),
+            password: String::new(),
+            tunnel: None,
+            active_profile: None,
+            disconnecting: None,
+            notices: Vec::new(),
+            confirming_delete: false,
+            editing: false,
+            keep_selection_on_insert: None,
+        };
+        let mut desktop = Desktop::new(&ctx, client).unwrap();
+        ENGLISH.set(true);
+        desktop.invitations.open(crate::invite_ui::Operation::Share);
+        for apps in [false, true] {
+            let mut routing = crate::Ipv4Routing { by_application: apps, ..Default::default() };
+            let mut render = || ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ru_exclusion_control(ui, &mut routing);
+                });
+                desktop.invitations.show(ctx, &mut desktop.client, None, None);
+            });
+            let _ = render();
+            let frame = render();
+            let labels = frame.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) => Some(t.galley.job.text.as_str()),
+                _ => None,
+            }).collect::<Vec<_>>().join(" ");
+            assert!(labels.contains("Share access") && labels.contains("30 minutes"), "{labels}");
+            assert!(labels.contains(if apps { "Available in" } else { "performance" }), "{labels}");
+            assert!(!labels.chars().any(|c| ('А'..='я').contains(&c)), "{labels}");
+        }
+        ENGLISH.set(false);
+    }
+
+    #[test]
     fn update_dialog_shows_the_version_and_later_does_not_download() {
         let ctx = egui::Context::default();
         let client = Client {
@@ -2871,6 +3032,16 @@ mod tests {
         assert!(desktop.client.draft == office);
         assert_eq!(desktop.last_profile_index(), Some(0));
         assert_eq!(desktop.client.active_profile.as_ref().unwrap().name, "Дом");
+        let mut duplicate = desktop.client.profiles.entries[0].clone();
+        duplicate.adapter_id = Some(42);
+        desktop.client.profiles.entries.push(duplicate);
+        assert_eq!(desktop.last_profile_index(), None);
+        desktop.appearance.last_id = Some("2a".into());
+        assert_eq!(desktop.last_profile_index(), Some(2));
+        desktop.routing = Some(crate::Ipv4Routing { split: true, ..Default::default() });
+        desktop.new_profile();
+        assert_eq!(desktop.client.profiles.selected, Some(1));
+        assert!(desktop.routing_dirty());
     }
 
     #[test]
@@ -2947,6 +3118,34 @@ mod tests {
             "Локальный порт SOCKS5",
         ] {
             assert!(!has_label(label), "Unexpected {label}");
+        }
+    }
+
+    #[test]
+    fn protocols_popup_matches_button_edges_after_opening() {
+        let ctx = egui::Context::default();
+        for scale in [1.0, 1.25, 1.5] {
+            ctx.set_pixels_per_point(scale);
+            let mut button = Rect::NOTHING;
+            let mut popup = egui::Id::NULL;
+            for step in 0..3 {
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add_space(315.0);
+                            popup = ui.make_persistent_id("other_protocols_popup");
+                            if step == 0 {
+                                ui.memory_mut(|memory| memory.open_popup(popup));
+                            }
+                            button = other_protocols_menu(ui).rect;
+                        });
+                    });
+                });
+            }
+            let panel = ctx.memory(|memory| memory.area_rect(popup)).unwrap();
+            assert!((panel.left() - button.left()).abs() < 1.0, "{panel:?} {button:?}");
+            assert!((panel.right() - button.right()).abs() < 1.0, "{panel:?} {button:?}");
+            assert!((panel.top() - button.bottom() - 4.0).abs() < 1.0);
         }
     }
 
@@ -3071,5 +3270,12 @@ mod tests {
         let _ = ctx.run(input(), |ctx| desktop.paint(ctx));
         assert_eq!(desktop.toasts.len(), 1);
         assert_eq!(desktop.toasts[0].message, "Ошибка SSH.");
+        assert_eq!(localized_notice("Cannot use local address 127.0.0.1".into()), "Недоступен локальный адрес 127.0.0.1");
+        desktop.update = Some(UpdateJob::Check { automatic: true, worker: thread::spawn(|| Err("Нет сети".into())) });
+        while desktop.update.is_some() {
+            desktop.poll_update(&ctx);
+            thread::yield_now();
+        }
+        assert!(desktop.client.notices.iter().any(|(m, error)| *error && m == "Нет сети"));
     }
 }

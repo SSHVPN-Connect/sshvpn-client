@@ -8,8 +8,9 @@ $app = Join-Path $InstallDir 'ssh-tunnel.exe'
 $engine = Join-Path $InstallDir 'sing-box.exe'
 
 function Get-InstalledClientProcess {
+    # Session 0 belongs to the network service. Stop it through SCM after UI shutdown.
     Get-Process -Name 'ssh-tunnel', 'sing-box' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq $app -or $_.Path -eq $engine }
+        Where-Object { $_.SessionId -ne 0 -and ($_.Path -eq $app -or $_.Path -eq $engine) }
 }
 
 foreach ($process in @(Get-InstalledClientProcess | Where-Object { $_.Path -eq $app })) {

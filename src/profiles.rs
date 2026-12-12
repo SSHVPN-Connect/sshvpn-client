@@ -66,8 +66,14 @@ impl std::fmt::Display for Ipv4Prefix {
     }
 }
 
+pub const MAX_APPS: usize = 256;
+pub const MAX_ROUTES: usize = 1024;
+
 impl Ipv4Routing {
     pub fn application_paths(&self) -> Result<Vec<String>, String> {
+        if self.applications.len() > MAX_APPS {
+            return Err(format!("Можно выбрать не более {MAX_APPS} приложений."));
+        }
         if self.applications.is_empty() {
             return Err("Добавьте хотя бы один исполняемый файл (.exe).".into());
         }
@@ -96,6 +102,9 @@ impl Ipv4Routing {
                         .unwrap_or(canonical)
                         .to_owned()
                 };
+                if path.len() > 1024 || path.chars().any(char::is_control) {
+                    return Err("Недопустимый путь к приложению (максимум 1024 байта).".into());
+                }
                 Ok(path)
             })
             .collect()
@@ -117,6 +126,9 @@ impl Ipv4Routing {
                 format!("Неверный IPv4 CIDR: {entry}. Используйте префикс от /1 до /32.")
             })?;
             if !routes.contains(&prefix) {
+                if routes.len() >= MAX_ROUTES {
+                    return Err(format!("Можно добавить не более {MAX_ROUTES} уникальных маршрутов."));
+                }
                 routes.push(prefix);
             }
         }
@@ -236,6 +248,18 @@ impl Profiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routing_limits_match_service_before_saving() {
+        let mut routing = Ipv4Routing { split: true, ..Default::default() };
+        routing.cidrs = (0..1024).map(|i| format!("10.0.{}.{}", i / 256, i % 256)).collect::<Vec<_>>().join(",");
+        routing.cidrs.push_str(",10.0.0.0");
+        assert_eq!(routing.routes().unwrap().unwrap().len(), MAX_ROUTES);
+        routing.cidrs.push_str(",10.0.4.0");
+        assert!(routing.routes().is_err());
+        routing.applications = vec![PathBuf::new(); MAX_APPS + 1];
+        assert!(routing.application_paths().unwrap_err().contains("256"));
+    }
 
     #[test]
     fn split_routes_normalize_prefixes_and_reject_invalid_cidrs() {

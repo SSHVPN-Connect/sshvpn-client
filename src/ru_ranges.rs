@@ -1,6 +1,7 @@
 use crate::profiles::Ipv4Prefix;
 use crate::tunnel::system_program;
 use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::io::Write;
 use std::net::Ipv4Addr;
 use std::os::windows::process::CommandExt;
@@ -93,7 +94,16 @@ impl RuRanges {
 }
 
 pub fn load(directory: &Path) -> Result<RuRanges, String> {
-    load_with(directory, download)
+    load_cancellable(directory, &AtomicBool::new(false))
+}
+
+pub fn load_cancellable(directory: &Path, cancel: &AtomicBool) -> Result<RuRanges, String> {
+    load_with(directory, |url, timeout| {
+        if cancel.load(Ordering::Acquire) {
+            return Err("Подключение отменено.".into());
+        }
+        download(url, timeout, cancel)
+    })
 }
 
 fn open_cache(path: &Path, fallback: bool) -> Option<(RuRanges, bool)> {
@@ -130,20 +140,17 @@ fn load_with(
         Ok(ranges) => return Ok(ranges),
         Err(error) => error,
     };
-    if let Some(ranges) = previous_scanitex {
-        return Ok(ranges);
-    }
     fetch(FALLBACK_SOURCE, "120")
         .and_then(|data| save(&ipdeny, &data, true))
         .or_else(|error| {
-            previous_ipdeny.ok_or_else(|| {
+            previous_scanitex.or(previous_ipdeny).ok_or_else(|| {
                 format!("Не удалось загрузить список IPv4 РФ. ScaniteX: {scanitex_error}. IPdeny: {error}")
             })
         })
 }
 
-fn download(url: &str, timeout: &str) -> Result<Vec<u8>, String> {
-    let result = Command::new(system_program("curl.exe")?)
+fn download(url: &str, timeout: &str, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+    let child = Command::new(system_program("curl.exe")?)
         .creation_flags(0x0800_0000)
         .args([
             "--disable",
@@ -164,8 +171,9 @@ fn download(url: &str, timeout: &str) -> Result<Vec<u8>, String> {
             url,
         ])
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
         .map_err(|error| error.to_string())?;
+    let result = crate::vpn::bounded_output(child, Duration::from_secs(125), cancel)?;
     if !result.status.success() {
         return Err(String::from_utf8_lossy(&result.stderr).trim().to_string());
     }
@@ -225,6 +233,16 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         fs::write(directory.path().join("ru-ipv4.cidr"), "203.0.113.0/24\r\n").unwrap();
         assert_eq!(load(directory.path()).unwrap().ranges.len(), 1);
+    }
+
+    #[test]
+    fn stale_primary_does_not_skip_fallback() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("ru-ipv4.cidr");
+        fs::write(&path, "203.0.113.0/24").unwrap();
+        fs::File::options().write(true).open(path).unwrap().set_modified(SystemTime::now() - REFRESH_AFTER).unwrap();
+        let data = load_with(directory.path(), |url, _| if url == SOURCE { Err("timeout".into()) } else { Ok(b"192.0.2.0/24".to_vec()) }).unwrap();
+        assert!(data.from_ipdeny);
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::{env, io, path::PathBuf, process::Command};
 const ASSET: &str = "ssh-tunnel-setup-x64.exe";
 
 pub fn check() -> Result<Option<String>, String> {
-    let result = crate::vpn::powershell(&update_script(env!("CARGO_PKG_VERSION"), None))
+    let result = crate::vpn::powershell_timeout(&update_script(env!("CARGO_PKG_VERSION"), None), std::time::Duration::from_secs(55))
         .map_err(|error| format!("Не удалось проверить обновления: {error}"))?;
     let version = result.trim();
     Ok((!version.is_empty()).then(|| version.to_owned()))
@@ -32,10 +32,10 @@ pub fn prepare(version: &str) -> Result<PathBuf, String> {
     let staging = tempfile::NamedTempFile::new_in(&update_dir)
         .map_err(|error| format!("Не удалось подготовить обновление: {error}"))?;
     let temporary = staging.into_temp_path();
-    let result = crate::vpn::powershell(&update_script(
+    let result = crate::vpn::powershell_timeout(&update_script(
         env!("CARGO_PKG_VERSION"),
         Some((&temporary, version)),
-    ))
+    ), std::time::Duration::from_secs(240))
     .map_err(|error| format!("Не удалось обновить приложение: {error}"))?;
     if result.trim() != version {
         return Err("Версия релиза изменилась. Повторите проверку обновлений.".into());
@@ -80,7 +80,7 @@ fn update_script(current: &str, download: Option<(&std::path::Path, &str)>) -> S
             }}
         }}
         if ($release.draft -or $release.prerelease -or $release.tag_name -cnotmatch '^v(\d+\.\d+\.\d+)$') {{
-            throw 'Unexpected GitHub release version.'
+            throw 'Не удалось определить версию релиза GitHub.'
         }}
         $version = [version]$Matches[1]
         if ($version -le [version]'{current}') {{ return }}
@@ -89,7 +89,7 @@ fn update_script(current: &str, download: Option<(&std::path::Path, &str)>) -> S
         $url = 'https://github.com/SSHVPN-Connect/sshvpn-client/releases/download/' + $release.tag_name + '/{ASSET}'
         if (!$asset -or $asset.browser_download_url -cne $url -or
             $asset.digest -cnotmatch '^sha256:[0-9a-f]{{64}}$' -or $asset.size -le 0 -or $asset.size -gt 52428800) {{
-            throw 'The release is missing a verifiable Windows installer.'
+            throw 'В релизе отсутствует установщик Windows с проверяемой контрольной суммой.'
         }}
         "#,
     );
@@ -107,7 +107,7 @@ fn update_script(current: &str, download: Option<(&std::path::Path, &str)>) -> S
         $ProgressPreference = 'SilentlyContinue'
         try {{
             if ($authenticated) {{
-                if ([string]$asset.id -cnotmatch '^[1-9][0-9]*$') {{ throw 'Invalid release asset ID.' }}
+                if ([string]$asset.id -cnotmatch '^[1-9][0-9]*$') {{ throw 'Неверный идентификатор файла релиза.' }}
                 $headers.Accept = 'application/octet-stream'
                 Invoke-WebRequest -UseBasicParsing -Uri "$api/releases/assets/$($asset.id)" -Headers $headers -OutFile '{path}' -TimeoutSec 180
             }} else {{
@@ -130,7 +130,7 @@ fn update_script(current: &str, download: Option<(&std::path::Path, &str)>) -> S
             $hasher.Dispose()
         }}
         if ($file.Length -ne $asset.size -or $digest -cne $asset.digest) {{
-            throw 'The installer size or SHA-256 did not match the GitHub release.'
+            throw 'Размер или SHA-256 установщика не совпадает с данными релиза GitHub.'
         }}
         [Console]::WriteLine($release.tag_name)
         "#,

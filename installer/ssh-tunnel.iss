@@ -65,6 +65,8 @@ Filename: "{app}\ssh-tunnel.exe"; Flags: nowait runasoriginaluser; Check: Restar
 [UninstallDelete]
 Type: files; Name: "{app}\pending-update.exe"
 Type: files; Name: "{app}\vpn-service-startup.log"
+Type: files; Name: "{app}\vpn-service-timing.log"
+Type: files; Name: "{app}\vpn-service-timing.previous.log"
 
 [Code]
 var

@@ -167,7 +167,7 @@ fn access_row(
                         action = AccessAction::Ask(AccessChange::Restore);
                     } else if !entry.can_restore {
                         restore.on_disabled_hover_text(
-                            "Ключ не сохранился. Создайте новое приглашение.",
+                            tr("Ключ не сохранился. Создайте новое приглашение."),
                         );
                     }
                 }
@@ -204,7 +204,7 @@ fn access_row(
                 ui.add_space(4.0);
                 ui.separator();
                 ui.add_space(4.0);
-                ui.label(question);
+                ui.label(tr(question));
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
@@ -503,11 +503,11 @@ impl InviteUi {
         let mut body = |ui: &mut egui::Ui| {
             if !embedded {
                 ui.set_width((ctx.screen_rect().width() - 64.0).clamp(280.0, 530.0));
-                ui.heading(if operation == Operation::Share {
+                ui.heading(tr(if operation == Operation::Share {
                     "Поделиться доступом"
                 } else {
                     "Импортировать приглашение"
-                });
+                }));
             }
             if operation == Operation::Manage {
                 ui.horizontal(|ui| {
@@ -553,7 +553,7 @@ impl InviteUi {
                             ui.set_min_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.set_min_height(40.0);
-                                ui.strong("Строка приглашения");
+                                ui.strong(tr("Строка приглашения"));
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -630,7 +630,7 @@ impl InviteUi {
                             if operation == Operation::Share {
                                 ui.label(
                                     egui::RichText::new(
-                                        "Одноразовое приглашение действует 30 минут.",
+                                        tr("Одноразовое приглашение действует 30 минут."),
                                     )
                                     .color(crate::ui::muted()),
                                 );
@@ -644,7 +644,7 @@ impl InviteUi {
                                 );
                                 if self.error.is_some() {
                                     ui.add_space(8.0);
-                                    egui::CollapsingHeader::new("Ввести данные SSH вручную").show(
+                                    egui::CollapsingHeader::new(tr("Ввести данные SSH вручную")).show(
                                         ui,
                                         |ui| {
                                             crate::ui::field(
@@ -690,7 +690,7 @@ impl InviteUi {
                 }
                 if operation != Operation::Manage {
                     if let Some(error) = &self.error {
-                        ui.colored_label(crate::ui::error_color(), error);
+                        ui.colored_label(crate::ui::error_color(), tr(error));
                     }
                 }
                 if matches!(self.result, Some(Completion::Shared(_))) {

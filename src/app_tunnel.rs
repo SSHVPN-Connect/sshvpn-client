@@ -14,7 +14,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 pub struct AppTunnel {
-    ssh: Tunnel,
+    ssh: Option<Tunnel>,
+    resolving: Option<mpsc::Receiver<Result<Ipv4Addr, String>>>,
+    startup: Option<(Profile, bool, String, Vec<String>)>,
     request: Option<ServiceRequest>,
     pending: Option<JoinHandle<Result<Channel, String>>>,
     service: Option<Channel>,
@@ -29,24 +31,16 @@ impl AppTunnel {
         secret: String,
         paths: Vec<String>,
     ) -> Result<Self, String> {
-        let server = (profile.server.as_str(), 22)
-            .to_socket_addrs()
-            .map_err(|error| error.to_string())?
-            .find_map(|address| match address.ip() {
-                IpAddr::V4(ip) => Some(ip),
-                IpAddr::V6(_) => None,
-            })
-            .ok_or("Для режима по приложениям нужен IPv4-адрес SSH-сервера.")?;
-        let ssh = Tunnel::start_to(profile, password_auth, secret, Some(server))?;
-        let request = ServiceRequest::Apps {
-            server,
-            port: profile.socks_port,
-            pid: ssh.process_id(),
-            paths,
-        };
+        let host = profile.server.clone();
+        let (sender, receiver) = mpsc::channel();
+        thread::Builder::new().spawn(move || {
+            let _ = sender.send(Self::resolve(&host));
+        }).map_err(|error| error.to_string())?;
         Ok(Self {
-            ssh,
-            request: Some(request),
+            ssh: None,
+            resolving: Some(receiver),
+            startup: Some((profile.clone(), password_auth, secret, paths)),
+            request: None,
             pending: None,
             service: None,
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -54,9 +48,39 @@ impl AppTunnel {
         })
     }
 
+    fn resolve(host: &str) -> Result<Ipv4Addr, String> {
+        (host, 22)
+            .to_socket_addrs()
+            .map_err(|error| error.to_string())?
+            .find_map(|address| match address.ip() {
+                IpAddr::V4(ip) => Some(ip),
+                IpAddr::V6(_) => None,
+            })
+            .ok_or_else(|| "Для режима по приложениям нужен IPv4-адрес SSH-сервера.".into())
+    }
+
     pub fn poll(&mut self) -> Result<(), String> {
-        self.ssh.poll()?;
-        if self.ssh.is_ready() {
+        if let Some(receiver) = &self.resolving {
+            if Instant::now() >= self.deadline { return Err("Не удалось вовремя определить IP-адрес SSH-сервера.".into()); }
+            let server = match receiver.try_recv() {
+                Ok(address) => address?,
+                Err(mpsc::TryRecvError::Empty) => return Ok(()),
+                Err(_) => return Err("Поиск IP-адреса прерван.".into()),
+            };
+            self.resolving = None;
+            let (profile, password_auth, secret, paths) = self.startup.take().expect("pending SSH startup");
+            let ssh = Tunnel::start_to(&profile, password_auth, secret, Some(server))?;
+            self.request = Some(ServiceRequest::Apps {
+            server,
+            port: profile.socks_port,
+            pid: ssh.process_id(),
+            paths,
+            });
+            self.ssh = Some(ssh);
+        }
+        let ssh = self.ssh.as_mut().expect("started SSH");
+        ssh.poll()?;
+        if ssh.is_ready() {
             if let Some(request) = self.request.take() {
                 let cancelled = self.cancelled.clone();
                 self.pending = Some(thread::spawn(move || {
@@ -97,7 +121,9 @@ impl AppTunnel {
             .service
             .take()
             .map_or(Ok(()), |service| service.stop().map_err(io::Error::other));
-        service_result.and(self.ssh.stop())
+        self.resolving = None;
+        self.startup = None;
+        service_result.and(self.ssh.take().map_or(Ok(()), |mut ssh| ssh.stop()))
     }
 }
 
@@ -230,6 +256,14 @@ pub fn configuration(server: Ipv4Addr, port: u16, paths: Vec<String>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_before_first_poll_never_starts_ssh() {
+        let profile = Profile { server: "192.0.2.1".into(), ..Default::default() };
+        let mut tunnel = AppTunnel::start(&profile, false, String::new(), vec![]).unwrap();
+        tunnel.stop().unwrap();
+        assert!(tunnel.ssh.is_none() && tunnel.startup.is_none() && tunnel.resolving.is_none());
+    }
 
     #[test]
     fn configuration_routes_only_selected_executables_to_ssh() {
