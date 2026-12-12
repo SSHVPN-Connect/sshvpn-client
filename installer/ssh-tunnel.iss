@@ -31,6 +31,9 @@ CloseApplications=yes
 CloseApplicationsFilter=ssh-tunnel.exe,ssh-tunnel-awg.exe,wintun.dll,sing-box.exe,libcronet.dll
 RestartApplications=no
 WizardStyle=modern
+ShowLanguageDialog=no
+LanguageDetectionMethod=uilanguage
+UsePreviousLanguage=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

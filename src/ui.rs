@@ -149,6 +149,9 @@ pub(crate) fn tr(label: &str) -> &str {
         "Не подключено" => "Disconnected",
         "Подключение…" => "Connecting…",
         "Подключено" => "Connected",
+        "Подключить" => "Connect",
+        "Отключить" => "Disconnect",
+        "Установить Zapret" => "Install Zapret",
         "Отключение…" => "Disconnecting…",
         "Подключение" => "Connection",
         "Пользователи" => "Users",
@@ -756,7 +759,10 @@ impl Desktop {
         visuals.widgets.hovered.bg_fill = hover_color();
         visuals.widgets.hovered.weak_bg_fill = hover_color();
         visuals.widgets.active.bg_fill = hover_color();
-        ctx.set_visuals(visuals);
+        // The first native frame can deliver a different system theme after startup.
+        let theme = if appearance.light { egui::Theme::Light } else { egui::Theme::Dark };
+        ctx.set_theme(theme);
+        ctx.set_visuals_of(theme, visuals);
     }
 
     fn save_appearance(&self) {
@@ -2568,7 +2574,18 @@ fn action_icon(label: &str) -> IconPaths {
                 &[[8., 3.], [13., 3.], [13., 13.], [8., 13.]],
             ]
         }
-        "Отключить" | "Подождите…" => {
+        "Zapret" => &[&[[9.5, 1.], [2.5, 9.], [7., 9.], [6.5, 15.], [13.5, 7.], [9., 7.], [9.5, 1.]]],
+        "Установить Zapret" => &[
+            &[[8., 2.], [8., 10.]],
+            &[[4.5, 6.5], [8., 10.], [11.5, 6.5]],
+            &[[2., 10.], [2., 13.5], [14., 13.5], [14., 10.]],
+        ],
+        "Отключить" => &[
+            &[[8., 1.5], [8., 7.5]],
+            &[[4.8, 3.5], [3.2, 5.], [2.3, 7.], [2.3, 9.5], [3.5, 12.], [5.5, 13.5],
+              [8., 14.], [10.5, 13.5], [12.5, 12.], [13.7, 9.5], [13.7, 7.], [12.8, 5.], [11.2, 3.5]],
+        ],
+        "Подождите…" => {
             &[&[[3., 3.], [13., 3.], [13., 13.], [3., 13.], [3., 3.]]]
         }
         "Обновить"
@@ -3255,6 +3272,39 @@ pub(crate) fn form_field(ui: &mut Ui, label: &str, edit: egui::TextEdit<'_>) {
 #[cfg(all(test,windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_frame_keeps_app_colors_when_windows_reports_the_opposite_theme() {
+        for light in [false, true] {
+            let ctx = egui::Context::default();
+            Desktop::apply_appearance(&ctx, &Appearance { light, ..Default::default() });
+            let input = egui::RawInput {
+                system_theme: Some(if light { egui::Theme::Dark } else { egui::Theme::Light }),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert_eq!(ui.visuals().dark_mode, !light);
+                    assert_eq!(ui.visuals().override_text_color, Some(text_color()));
+                    assert_eq!(ui.visuals().panel_fill, card());
+                });
+            });
+        }
+        LIGHT.set(false);
+    }
+
+    #[test]
+    fn zapret_actions_have_distinct_icons_and_english_labels() {
+        ENGLISH.set(true);
+        assert_eq!(tr("Отключить"), "Disconnect");
+        assert_eq!(tr("Подключить"), "Connect");
+        assert_eq!(tr("Установить Zapret"), "Install Zapret");
+        ENGLISH.set(false);
+        assert_ne!(action_icon("Отключить"), action_icon("Подождите…"));
+        for label in ["Zapret", "Установить Zapret", "Отключить", "Подключить"] {
+            assert_ne!(action_icon(label), action_icon(""));
+        }
+    }
 
     #[test]
     fn ru_exclusion_shows_the_saved_state_when_editing_is_disabled() {

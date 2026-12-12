@@ -54,4 +54,4 @@ The strategy test compares Discord API and YouTube HTTPS responses with control 
 
 ## macOS
 
-The repository includes an [experimental Apple Silicon port](macos/README.md). It has not been tested on a physical Mac. The 5.1.0 release ships only the Windows x64 installer.
+The repository includes an [experimental Apple Silicon port](macos/README.md). It has not been tested on a physical Mac. The 5.1.1 release ships only the Windows x64 installer.

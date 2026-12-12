@@ -311,7 +311,11 @@ impl Tools {
     }
 #[cfg(windows)]
     fn zapret(&mut self,ui:&mut Ui){
-        ui.heading("Zapret");
+        ui.horizontal(|ui|{
+            let (icon, _) = ui.allocate_exact_size(vec2(20., 24.), Sense::hover());
+            paint_action_icon(ui, icon.center(), "Zapret", accent());
+            ui.heading("Zapret");
+        });
         ui.label(RichText::new("Discord · YouTube    /    Flowseal").color(muted()));
         ui.add_space(8.);
         let busy=self.zap.is_some();
@@ -339,7 +343,7 @@ impl Tools {
             ui.add_space(6.);
             ui.horizontal_wrapped(|ui|{
                 if ui.add_enabled_ui(!busy,|ui|compact_pill(ui,
-                    if !installed{lang("Установить Zapret","Install Zapret")}else if self.running{tr("Отключить")}else{tr("Подключить")},176.,!self.running)).inner.clicked(){
+                    if !installed{"Установить Zapret"}else if self.running{"Отключить"}else{"Подключить"},176.,!self.running)).inner.clicked(){
                     action=Some(if !installed{"Fetch"}else if self.running{"Stop"}else{"Start"});
                 }
                 if installed{ui.label(RichText::new(format!("Flowseal {}",self.setup.version)).color(muted()));}

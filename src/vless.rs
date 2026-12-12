@@ -134,7 +134,7 @@ fn download(source:&str)->Result<Vec<u8>,String>{
     let mut child=Command::new(system_program("curl.exe")?).creation_flags(0x08000000)
         .args(["-q","--globoff","--silent","--fail","--location","--max-redirs","4","--proto","=https",
             "--proto-redir","=https","--connect-timeout","8","--max-time","25","--max-filesize","4194304",
-            "--user-agent","SSH-Tunnel/5.1.0","--config","-"])
+            "--user-agent",concat!("SSH-Tunnel/",env!("CARGO_PKG_VERSION")),"--config","-"])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_|FETCH)?;
     let mut data=Vec::new();
     let written=writeln!(child.stdin.take().unwrap(),"url = \"{}\"",url.as_str());
