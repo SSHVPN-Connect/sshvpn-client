@@ -4,56 +4,62 @@
 - cluster-only mode — file stats not available
 
 ## Summary
-- 1050 nodes · 2613 edges · 50 communities (37 shown, 13 thin omitted)
-- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 141 edges (avg confidence: 0.8)
+- 1074 nodes · 2680 edges · 56 communities (38 shown, 18 thin omitted)
+- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 145 edges (avg confidence: 0.8)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `4b157b16`
+- Built from commit: `2d2820c5`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - ui.rs
-- invites.rs
 - SavedProfile
+- updater.rs
 - main.go
-- network.rs
-- running_apps.rs
-- invite_ui.rs
+- vpn_log.rs
 - vpn.rs
 - vpn_service.rs
-- tools.rs
-- vpn_log.rs
-- vless.rs
-- app_tunnel.rs
+- invite_ui.rs
 - ru_ranges.rs
-- super
+- network.rs
+- tools.rs
+- vless.rs
+- invites.rs
 - with
+- super
+- tunnel.rs
+- app_tunnel.rs
 - Ipv4Addr
-- awg.rs
-- Channel
-- instance.rs
-- Listener
 - awg_import.rs
-- Vpn
+- awg.rs
+- instance.rs
 - vpn_common.rs
-- WindowsTunnel
+- Listener
+- Vpn
+- Channel
 - mac/credentials.rs
+- AppTunnel
 - tunnel_job.rs
-- updater.rs
-- serve_connection
+- Tunnel
 - Latency
 - io
-- tools-zapret.ps1
-- askpass.rs
-- elevation.rs
-- create_listener
-- Request
-- .start
-- read_packets
-- ProfileTab
+- .apply
+- .connect
 - ServiceRequest
+- tools-zapret.ps1
+- elevation.rs
+- WindowsTunnel
+- redeem
+- Log
+- change_access
+- open_invitation
+- AccessState
+- read_packets
+- authorized_session
+- create_listener
+- prepare
 - install-invitations.sh
 - install-server.sh
 - ssh-tunnel
@@ -90,115 +96,107 @@
 - 5-file cycle: `src/awg.rs -> src/vpn_service.rs -> src/vpn.rs -> src/tunnel.rs -> src/mac/mod.rs -> src/awg.rs`
 - 5-file cycle: `src/awg.rs -> src/vpn_service.rs -> src/profiles.rs -> src/tunnel.rs -> src/mac/mod.rs -> src/awg.rs`
 
-## Communities (50 total, 13 thin omitted)
+## Communities (56 total, 18 thin omitted)
 
 ### Community 0 - "ui.rs"
-Cohesion: 0.06
-Nodes (88): access_row(), access_rows_keep_compact_height_and_show_status(), progress(), strategy_picker(), accent(), action_icon(), Appearance, Artwork (+80 more)
-
-### Community 1 - "invites.rs"
 Cohesion: 0.05
-Nodes (48): AccessChange, RemoveExpired, RemoveRevoked, Restore, Revoke, change_access(), check_network(), configure_server() (+40 more)
+Nodes (92): access_row(), access_rows_keep_compact_height_and_show_status(), progress(), strategy_picker(), accent(), action_icon(), Appearance, Artwork (+84 more)
 
-### Community 2 - "SavedProfile"
+### Community 1 - "SavedProfile"
 Cohesion: 0.06
-Nodes (27): run_helper(), ActiveProfile, Client, Connection, Apps, Awg, Socks, Vpn (+19 more)
+Nodes (26): ActiveProfile, Client, Connection, Apps, Awg, Socks, Vpn, main() (+18 more)
+
+### Community 2 - "updater.rs"
+Cohesion: 0.06
+Nodes (39): configure(), ENDPOINT, run_helper(), TOKEN, add_unique(), contains(), enumerate(), Picker (+31 more)
 
 ### Community 3 - "main.go"
 Cohesion: 0.06
 Nodes (15): configure(), main(), parse(), physical(), run(), TestLocalPair(), request, networks() (+7 more)
 
-### Community 4 - "network.rs"
-Cohesion: 0.08
-Nodes (14): AdapterCache, authorize(), engine(), err(), finish(), Managed, prefixes(), Session (+6 more)
+### Community 4 - "vpn_log.rs"
+Cohesion: 0.05
+Nodes (10): Action, Quit, hide(), restore(), Tray, CpuTimes, FILE_LOCK, NEXT_SESSION (+2 more)
 
-### Community 5 - "running_apps.rs"
+### Community 5 - "vpn.rs"
 Cohesion: 0.06
-Nodes (14): add_unique(), contains(), enumerate(), Picker, Process, QUERY, Row, RunningApp (+6 more)
+Nodes (7): INVITED_VPN_COMMAND, new_adapter_id(), OWNER_VPN_COMMAND, powershell(), powershell_runs_multiline_scripts_and_reports_utf8_errors(), powershell_stops_at_deadline(), powershell_timeout()
 
-### Community 6 - "invite_ui.rs"
-Cohesion: 0.07
-Nodes (25): AccessAction, Ask, Cancel, Confirm, None, Completion, Access, AccessChanged (+17 more)
-
-### Community 7 - "vpn.rs"
-Cohesion: 0.06
-Nodes (5): INVITED_VPN_COMMAND, OWNER_VPN_COMMAND, powershell(), powershell_runs_multiline_scripts_and_reports_utf8_errors(), VPN_V6
-
-### Community 8 - "vpn_service.rs"
+### Community 6 - "vpn_service.rs"
 Cohesion: 0.06
 Nodes (9): MTU, app_requests_accept_executable_paths_but_not_arbitrary_commands(), CLIENT_ACCESS, MAX_REQUEST, PIPE, PIPE_BUFFER, POLL, SERVICE (+1 more)
 
-### Community 9 - "tools.rs"
-Cohesion: 0.12
+### Community 7 - "invite_ui.rs"
+Cohesion: 0.09
+Nodes (18): AccessAction, Ask, Cancel, Confirm, None, Completion, Access, AccessChanged (+10 more)
+
+### Community 8 - "ru_ranges.rs"
+Cohesion: 0.11
+Nodes (20): Ipv4Prefix, split_routes_normalize_prefixes_and_reject_invalid_cidrs(), download(), FALLBACK_SOURCE, generated_routes_cover_exactly_the_complement(), interval(), IPV4_END, load() (+12 more)
+
+### Community 9 - "network.rs"
+Cohesion: 0.10
+Nodes (11): AdapterCache, authorize(), engine(), err(), finish(), Managed, prefixes(), Session (+3 more)
+
+### Community 10 - "tools.rs"
+Cohesion: 0.14
 Nodes (21): best(), check(), controls(), ControlSample, diagnostic_sites(), lang(), launch(), load() (+13 more)
 
-### Community 10 - "vpn_log.rs"
-Cohesion: 0.10
-Nodes (6): CpuTimes, FILE_LOCK, Log, NEXT_SESSION, SAMPLE_INTERVAL, Trace
-
 ### Community 11 - "vless.rs"
-Cohesion: 0.12
-Nodes (22): setup_server(), BAD, configuration(), download(), EMPTY, FETCH, imports_links_and_lists(), loopback_vless_data_transfer() (+14 more)
-
-### Community 12 - "app_tunnel.rs"
 Cohesion: 0.14
-Nodes (7): AppTunnel, cancellation_before_first_poll_never_starts_ssh(), configuration(), configuration_routes_only_selected_executables_to_ssh(), Engine, exact_process_path(), forward_logs()
+Nodes (20): BAD, configuration(), download(), EMPTY, FETCH, imports_links_and_lists(), loopback_vless_data_transfer(), MAX (+12 more)
 
-### Community 13 - "ru_ranges.rs"
-Cohesion: 0.16
-Nodes (18): download(), FALLBACK_SOURCE, generated_routes_cover_exactly_the_complement(), interval(), IPV4_END, load(), load_cancellable(), load_with() (+10 more)
-
-### Community 14 - "super"
+### Community 12 - "invites.rs"
 Cohesion: 0.11
-Nodes (5): claim(), Command, CommandExt, ManagedChild, TunnelJob
+Nodes (18): AccessEntry, check_network(), configure_server(), first_setup_installs_missing_components_and_manual_update_checks_versions(), HANDLER, INVITATION_INSTALLER, INVITATIONS_MISSING, INVITATIONS_REQUIRED (+10 more)
 
-### Community 15 - "with"
+### Community 13 - "with"
 Cohesion: 0.09
 Nodes (21): RUSTUP_TOOLCHAIN, jobs, macos, runs-on, steps, timeout-minutes, name, on (+13 more)
 
-### Community 16 - "Ipv4Addr"
-Cohesion: 0.23
-Nodes (10): add_address(), bypass_preserves_existing_routes_and_uses_physical_gateway(), check_network(), configure_interface(), ipv4_socket(), ipv6_guard_uses_the_same_keys_for_setup_and_cleanup(), ipv6_route(), ipv6_socket() (+2 more)
+### Community 14 - "super"
+Cohesion: 0.12
+Nodes (5): claim(), Command, CommandExt, ManagedChild, TunnelJob
 
-### Community 17 - "awg.rs"
-Cohesion: 0.16
+### Community 15 - "tunnel.rs"
+Cohesion: 0.23
+Nodes (9): exchange(), CREATE_NO_WINDOW, openssh_can_read_the_pinned_host_file_while_the_profile_is_active(), pin_host(), Profile, ssh_command(), ssh_command_policy(), ssh_error() (+1 more)
+
+### Community 16 - "app_tunnel.rs"
+Cohesion: 0.17
+Nodes (5): configuration(), configuration_routes_only_selected_executables_to_ssh(), Engine, exact_process_path(), forward_logs()
+
+### Community 17 - "Ipv4Addr"
+Cohesion: 0.26
+Nodes (6): adapter_label(), adapter_name_is_sanitized_before_creation(), available_name(), bypass_preserves_existing_routes_and_uses_physical_gateway(), ipv4_socket(), Routes
+
+### Community 18 - "awg_import.rs"
+Cohesion: 0.17
+Nodes (8): decode(), imports_amnezia_and_preserves_endpoint(), INVALID, link(), MAX_JSON, rejects_bad_links_and_ambiguous_profiles(), unpack(), UNSUPPORTED
+
+### Community 19 - "awg.rs"
+Cohesion: 0.21
 Nodes (6): command(), error(), Request, serve(), Tunnel, validate()
 
-### Community 18 - "Channel"
-Cohesion: 0.26
-Nodes (5): Channel, is_ipv4_packet(), pump(), serve_apps(), STOP
+### Community 21 - "vpn_common.rs"
+Cohesion: 0.16
+Nodes (7): cancelled_download_worker_stops_its_child(), bounded_output(), HELLO, MULTI_HELLO, read_greeting(), multi_vpn_rejects_addresses_outside_session_slots(), vpn_rejects_the_retired_server_install_request()
 
-### Community 20 - "Listener"
+### Community 22 - "Listener"
 Cohesion: 0.19
 Nodes (5): create_event(), create_event_with_descriptor(), installer_can_request_shutdown_and_the_instance_can_be_reclaimed(), Instance, Listener
 
-### Community 21 - "awg_import.rs"
-Cohesion: 0.20
-Nodes (8): decode(), imports_amnezia_and_preserves_endpoint(), INVALID, link(), MAX_JSON, rejects_bad_links_and_ambiguous_profiles(), unpack(), UNSUPPORTED
-
-### Community 22 - "Vpn"
+### Community 23 - "Vpn"
 Cohesion: 0.16
 Nodes (6): Status, ConfiguringAdapter, Ready, Vpn, wait_for_greeting(), wait_for_ssh_exit()
 
-### Community 23 - "vpn_common.rs"
-Cohesion: 0.19
-Nodes (7): cancelled_download_worker_stops_its_child(), bounded_output(), HELLO, MULTI_HELLO, read_greeting(), multi_vpn_rejects_addresses_outside_session_slots(), vpn_rejects_the_retired_server_install_request()
-
-### Community 24 - "WindowsTunnel"
-Cohesion: 0.23
-Nodes (6): AdapterCache, forward(), Network, Local, Service, WindowsTunnel
+### Community 24 - "Channel"
+Cohesion: 0.34
+Nodes (5): Channel, is_ipv4_packet(), pump(), serve_apps(), serve_connection()
 
 ### Community 25 - "mac/credentials.rs"
 Cohesion: 0.27
 Nodes (6): cipher(), decrypt(), encrypt(), SecKeychainAddGenericPassword(), SecKeychainFindGenericPassword(), SecKeychainItemFreeContent()
-
-### Community 27 - "updater.rs"
-Cohesion: 0.23
-Nodes (7): ASSET, check(), prepare(), public_updates_ignore_configured_token_and_validate_installer(), update_script(), powershell_stops_at_deadline(), powershell_timeout()
-
-### Community 28 - "serve_connection"
-Cohesion: 0.21
-Nodes (5): authorized_session(), console_process(), report(), serve_connection(), service_main()
 
 ### Community 29 - "Latency"
 Cohesion: 0.27
@@ -208,57 +206,69 @@ Nodes (7): Key, Latency, probe_id(), ProbeEvent, Done, Started, progress_tracks_
 Cohesion: 0.22
 Nodes (3): decrypt(), encrypt(), transform()
 
-### Community 31 - "tools-zapret.ps1"
+### Community 31 - ".apply"
+Cohesion: 0.29
+Nodes (8): add_address(), check_network(), configure_interface(), ipv6_guard_uses_the_same_keys_for_setup_and_cleanup(), ipv6_route(), ipv6_socket(), set_dns(), VPN_V6
+
+### Community 32 - ".connect"
+Cohesion: 0.22
+Nodes (6): report(), run(), service_main(), service_pid(), STOP, wide()
+
+### Community 33 - "ServiceRequest"
+Cohesion: 0.22
+Nodes (9): Request, request(), service_rejects_invalid_addresses_routes_and_extra_fields(), service_round_trips_a_profile_and_validates_routes(), ServiceRequest, Apps, Awg, System (+1 more)
+
+### Community 34 - "tools-zapret.ps1"
 Cohesion: 0.27
 Nodes (6): Measure-Control(), Measure-Web(), Read-Strategy(), Report-Step(), Save-JsonFile(), Set-Strategy()
 
-### Community 32 - "askpass.rs"
-Cohesion: 0.22
-Nodes (3): configure(), ENDPOINT, TOKEN
-
-### Community 33 - "elevation.rs"
+### Community 35 - "elevation.rs"
 Cohesion: 0.24
 Nodes (6): is_admin(), IsUserAnAdmin(), profile_scope(), run_as_admin(), ShellExecuteW(), launch()
 
-### Community 35 - "create_listener"
+### Community 36 - "WindowsTunnel"
+Cohesion: 0.28
+Nodes (5): forward(), Network, Local, Service, WindowsTunnel
+
+### Community 38 - "redeem"
 Cohesion: 0.33
-Nodes (7): create_listener(), listener(), listener_acl(), named_pipe_transfers_config_and_cleanup_status(), run(), service_pid(), wide()
+Nodes (8): generate(), Imported, issue(), openssh_accepts_bootstrap_key_in_temp_directory_with_inherited_access(), redeem(), request(), valid_public_key(), write_bootstrap_key()
 
-### Community 36 - "Request"
-Cohesion: 0.29
-Nodes (5): Request, request(), service_rejects_invalid_addresses_routes_and_extra_fields(), service_round_trips_a_profile_and_validates_routes(), System
+### Community 40 - "change_access"
+Cohesion: 0.25
+Nodes (7): AccessChange, RemoveExpired, RemoveRevoked, Restore, Revoke, change_access(), valid_user()
 
-### Community 37 - ".start"
-Cohesion: 0.47
-Nodes (3): adapter_label(), adapter_name_is_sanitized_before_creation(), available_name()
+### Community 41 - "open_invitation"
+Cohesion: 0.43
+Nodes (6): invitation_accepts_combined_and_legacy_formats(), needs_legacy_code(), open_invitation(), open_ticket(), seal(), Ticket
 
-### Community 39 - "ProfileTab"
-Cohesion: 0.50
-Nodes (4): ProfileTab, Connection, Routing, Users
+### Community 42 - "AccessState"
+Cohesion: 0.40
+Nodes (5): AccessState, Active, Expired, Pending, Revoked
 
-### Community 40 - "ServiceRequest"
-Cohesion: 0.50
-Nodes (4): ServiceRequest, Apps, Awg, Vless
+### Community 45 - "create_listener"
+Cohesion: 0.67
+Nodes (4): create_listener(), listener(), listener_acl(), named_pipe_transfers_config_and_cleanup_status()
 
 ## Knowledge Gaps
-- **38 isolated node(s):** `Awg`, `Ssh`, `Vless`, `Check`, `RemoveExpired` (+33 more)
-  These have ≤1 connection - possible missing edges. (Counts symbols only; 311 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **13 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **38 isolated node(s):** `Awg`, `Ssh`, `Vless`, `Connection`, `Routing` (+33 more)
+  These have ≤1 connection - possible missing edges. (Counts symbols only; 317 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **18 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Desktop` connect `ui.rs` to `SavedProfile`, `network.rs`, `running_apps.rs`, `invite_ui.rs`, `ProfileTab`, `tools.rs`, `vless.rs`, `ru_ranges.rs`, `Listener`, `Latency`?**
-  _High betweenness centrality (0.078) - this node is a cross-community bridge._
+- **Why does `Desktop` connect `ui.rs` to `SavedProfile`, `updater.rs`, `vpn_log.rs`, `invite_ui.rs`, `ru_ranges.rs`, `tools.rs`, `prepare`, `Listener`, `Latency`?**
+  _High betweenness centrality (0.090) - this node is a cross-community bridge._
 - **Are the 9 inferred relationships involving `Desktop` (e.g. with `Listener` and `InviteUi`) actually correct?**
   _`Desktop` has 9 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `Awg`, `Ssh`, `Vless` to the rest of the system?**
   _38 weakly-connected nodes found - possible missing edges._
 - **Should `ui.rs` be split into smaller, more focused modules?**
-  _Cohesion score 0.058307533539731685 - nodes in this community are weakly interconnected._
-- **Why does `SavedProfile` connect `SavedProfile` to `ui.rs`, `invites.rs`, `network.rs`, `invite_ui.rs`, `tools.rs`, `vless.rs`, `Latency`?**
-  _High betweenness centrality (0.043) - this node is a cross-community bridge._
+  _Cohesion score 0.05469309768330547 - nodes in this community are weakly interconnected._
+- **Why does `SavedProfile` connect `SavedProfile` to `ui.rs`, `redeem`, `change_access`, `tools.rs`, `vless.rs`, `invites.rs`, `prepare`, `tunnel.rs`, `Latency`?**
+  _High betweenness centrality (0.039) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `SavedProfile` (e.g. with `Subscription` and `Desktop`) actually correct?**
   _`SavedProfile` has 3 INFERRED edges - model-reasoned connections that need verification._
-- **Should `invites.rs` be split into smaller, more focused modules?**
-  _Cohesion score 0.05328005328005328 - nodes in this community are weakly interconnected._
+- **Should `SavedProfile` be split into smaller, more focused modules?**
+  _Cohesion score 0.06409130816505706 - nodes in this community are weakly interconnected._
