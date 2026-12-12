@@ -1,12 +1,15 @@
+use crate::CommandExt;
 use crate::tunnel_job::TunnelJob;
 use serde::{Deserialize, Serialize};
-use std::env;
+#[cfg(windows)] use std::env;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4, TcpListener};
-use std::os::windows::process::CommandExt;
+
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
+#[cfg(windows)] use std::process::Child;
+#[cfg(target_os="macos")] use crate::tunnel_job::ManagedChild as Child;
 use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -69,6 +72,14 @@ impl Profile {
     }
 }
 
+#[cfg(target_os="macos")]
+pub fn system_program(name:&str)->Result<PathBuf,String>{
+    Ok(PathBuf::from(match name{
+        r"OpenSSH\ssh.exe"=>"/usr/bin/ssh",r"OpenSSH\ssh-keygen.exe"=>"/usr/bin/ssh-keygen",
+        "curl.exe"=>"/usr/bin/curl","netstat.exe"=>"/usr/sbin/lsof",_=>return Err(format!("Unsupported executable: {name}"))
+    }))
+}
+#[cfg(windows)]
 pub fn system_program(relative_path: &str) -> Result<PathBuf, String> {
     let root = env::var_os("SystemRoot").ok_or("SystemRoot is unavailable.")?;
     Ok(PathBuf::from(root).join("System32").join(relative_path))
@@ -137,6 +148,7 @@ impl Tunnel {
         })
     }
 
+    #[cfg(windows)]
     pub(crate) fn process_id(&self) -> u32 {
         self.process.id()
     }
@@ -305,6 +317,12 @@ pub fn ssh_error(diagnostics: &mut fs::File, fallback: String) -> String {
     }
 }
 
+#[cfg(target_os="macos")]
+pub(crate) fn owns_socks_listener(tool:&Path, endpoint:SocketAddrV4,pid:u32)->Result<bool,String>{
+    Command::new(tool).args(["-nP","-a","-p",&pid.to_string(),&format!("-iTCP@{endpoint}"),"-sTCP:LISTEN","-t"])
+        .output().map(|o|o.status.success() && String::from_utf8_lossy(&o.stdout).lines().any(|s|s==pid.to_string())).map_err(|e|e.to_string())
+}
+#[cfg(windows)]
 pub(crate) fn owns_socks_listener(
     netstat: &Path,
     endpoint: SocketAddrV4,

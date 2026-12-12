@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub struct SavedProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adapter_id: Option<u128>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscription: Option<crate::vless::Subscription>,
     pub name: String,
     pub connection: Profile,
     pub mode: Mode,
@@ -50,11 +52,13 @@ impl Ipv4Prefix {
         (self.network, self.length)
     }
 
+    #[cfg(any(windows,test))]
     pub fn contains(self, address: Ipv4Addr) -> bool {
         let mask = u32::MAX << (32 - self.length);
         u32::from(address) & mask == u32::from(self.network)
     }
 
+    #[cfg(any(windows,test))]
     pub fn is_host(self) -> bool {
         self.length == 32
     }
@@ -141,6 +145,8 @@ impl Ipv4Routing {
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
+    Vless,
+    Awg,
     SystemVpn,
     Socks5,
 }
@@ -150,6 +156,8 @@ impl Mode {
         match self {
             Self::SystemVpn => "SSH (VPN)",
             Self::Socks5 => "SOCKS5",
+            Self::Awg => "AWG",
+            Self::Vless => "VLESS",
         }
     }
 }
@@ -163,7 +171,7 @@ pub enum Authentication {
 impl Default for SavedProfile {
     fn default() -> Self {
         Self {
-            adapter_id: None,
+            adapter_id: None, subscription: None,
             name: String::new(),
             connection: Profile::default(),
             mode: Mode::SystemVpn,
@@ -186,6 +194,15 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<T> {
 }
 
 impl Profiles {
+    #[cfg(target_os="macos")]
+    pub fn directory() -> io::Result<PathBuf> {
+        use std::os::unix::fs::DirBuilderExt;
+        let home=std::env::var_os("HOME").ok_or_else(||io::Error::other("Missing HOME"))?;
+        let path=PathBuf::from(home).join("Library/Application Support/SSH Tunnel");
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(&path)?;
+        Ok(path)
+    }
+    #[cfg(windows)]
     pub fn directory() -> io::Result<PathBuf> {
         let local = std::env::var_os("LOCALAPPDATA")
             .ok_or_else(|| io::Error::other("LOCALAPPDATA is unavailable."))?;
@@ -211,7 +228,7 @@ impl Profiles {
                 let migrated = Self {
                     selected: Some(0),
                     entries: vec![SavedProfile {
-                        adapter_id: None,
+                        adapter_id: None, subscription: None,
                         name: if connection.server.trim().is_empty() {
                             "Imported profile".into()
                         } else {

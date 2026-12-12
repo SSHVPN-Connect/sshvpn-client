@@ -1,0 +1,57 @@
+<img src="assets/ssh-tunnel-logo.png" width="72" height="72" alt="SSH Tunnel">
+
+# SSH Tunnel
+
+[Русский](README.md) · **English**
+
+SSH Tunnel is a Windows x64 client for connecting to your own SSH server, importing an AmneziaWG configuration, or choosing a node from a VLESS subscription. Each profile has its own routing settings. The interface is available in English and Russian.
+
+[Download for Windows x64](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest/download/ssh-tunnel-setup-x64.exe) · [Release notes](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest)
+
+## Choose a connection
+
+| Mode | Use it to | What you need |
+| --- | --- | --- |
+| SSH (VPN) | Route IPv4 traffic for the computer or selected networks through your server | An SSH server with SSH Tunnel components or an invitation from its owner |
+| SOCKS5 | Connect a proxy-aware app such as a browser through a local proxy | An SSH server with TCP forwarding enabled or an invitation |
+| AmneziaWG (AWG) | Connect using an existing configuration | A `.conf` file, configuration text, or a `vpn://` link containing a single ready-to-use AWG configuration |
+| VLESS | Connect to one node or switch between nodes in a subscription | A `vless://` link or an HTTPS subscription URL containing VLESS nodes |
+
+## Connect for the first time
+
+1. Install [SSH Tunnel](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest/download/ssh-tunnel-setup-x64.exe). The installer requests administrator approval for the network service and driver. SSH and SOCKS5 require the Windows **OpenSSH Client** feature.
+2. Create a profile. Enter your SSH credentials, paste an invitation, or import a configuration for your protocol. You need your own server access to connect.
+3. Save the profile and click **Connect**. For SOCKS5, set the proxy address in your application to `127.0.0.1` and use the port from your profile. The default is `1080`.
+
+You can expand several profile groups in the sidebar. A crown marks profiles that can manage a server. Browsing another profile keeps your current connection active. Connecting to a new profile disconnects the previous one and displays a notification.
+
+On Windows, closing the window minimizes the client to the system tray. Choose **Exit** from the tray menu to disconnect and quit. The client checks for updates at startup and keeps profiles across upgrades.
+
+## VLESS subscriptions
+
+Refresh a subscription to get its current node list. The latency test sends an HTTPS request through each node and measures how long the test endpoint takes to respond through that configuration. Double-click a node to connect.
+
+## Routing
+
+- **All IPv4 traffic** sends IPv4 traffic through the VPN while respecting more specific system routes. AWG uses the networks in `AllowedIPs` by default.
+- **CIDR list** selects addresses and networks such as `192.0.2.0/24`. In AWG, this list can only narrow the scope of `AllowedIPs`.
+- **Per-app routing** in SSH (VPN) for Windows sends new TCP connections from selected apps through SSH and blocks intercepted UDP traffic. Existing connections and system DNS requests may still use the regular network.
+- **Bypass Russian IPs** keeps Russian IP ranges outside the tunnel. The client refreshes the list automatically and warns about overlapping routes. A large routing table can increase connection time.
+
+## SSH servers and invitations
+
+Automatic SSH (VPN) setup requires Debian or Ubuntu, access to `/dev/net/tun` and package repositories, and SSH on port 22. When you save a new `root` profile, the client installs missing server components and enables IPv4 forwarding. For existing profiles, open **Users → Update server** when the button is available.
+
+Owners can use **Share** to grant access without sharing their server password. Each invitation expires after 30 minutes and can be redeemed once. The recipient pastes the entire code into the invitation field when creating a profile. Owners can check invitation status, see the last sign-in, and revoke access.
+
+## Other tools
+
+**[Zapret](https://github.com/Flowseal/zapret-discord-youtube)** is an optional component installed from the client. It runs independently of the VPN. You can select a strategy, check for updates, enable automatic startup or game mode, and remove the component. Changes require Windows administrator approval.
+
+The strategy test compares Discord API and YouTube HTTPS responses with control measurements taken before and after the test with Zapret off. If both endpoints already respond, the client skips the recommendation. An active VPN or router settings may affect the results.
+
+**[RKN Block Checker](https://github.com/MayersScott/rkn-block-checker)** checks your current network, a list of websites, or a TCP port on a server. Enter an IP address or select a server you manage. Running diagnostics from that server requires an owner SSH profile and Python 3.10 or later on the server.
+
+## macOS
+
+The repository includes an [experimental Apple Silicon port](macos/README.md). It has not been tested on a physical Mac. The 5.1.0 release ships only the Windows x64 installer.

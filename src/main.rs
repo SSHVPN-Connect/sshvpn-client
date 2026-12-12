@@ -3,32 +3,56 @@
 use eframe::egui;
 use std::thread::{self, JoinHandle};
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(target_os="macos")]
+mod mac;
+#[cfg(target_os="macos")]
+use mac::{CommandExt,credentials,tunnel_job,vpn,awg};
+#[cfg(windows)]
 mod app_tunnel;
+#[cfg(windows)]
+mod awg;
+mod vless;
+mod awg_import;
 mod askpass;
+#[cfg(windows)]
 mod credentials;
+#[cfg(windows)]
 mod elevation;
+#[cfg(windows)]
 mod instance;
 mod invite_ui;
 mod invites;
 mod profiles;
+mod vpn_common;
 mod ru_ranges;
+#[cfg(windows)]
 mod running_apps;
+#[cfg(windows)]
 mod tray;
 mod tunnel;
+#[cfg(windows)]
 mod tunnel_job;
 mod ui;
+#[cfg(windows)]
 mod updater;
+#[cfg(windows)]
 mod vpn;
+#[cfg(windows)]
 mod vpn_log;
+#[cfg(windows)]
 mod vpn_service;
 use profiles::{Authentication, Ipv4Routing, Mode, Profiles, SavedProfile};
 use tunnel::Tunnel;
 use vpn::Vpn;
 
 enum Connection {
+    Awg(awg::Tunnel),
     Socks(Tunnel),
     Vpn(Vpn),
-    Apps(app_tunnel::AppTunnel),
+    #[cfg(windows)]
+Apps(app_tunnel::AppTunnel),
 }
 
 impl Connection {
@@ -36,7 +60,9 @@ impl Connection {
         match self {
             Self::Socks(tunnel) => tunnel.poll(),
             Self::Vpn(vpn) => vpn.poll(),
-            Self::Apps(tunnel) => tunnel.poll(),
+            #[cfg(windows)]
+Self::Apps(tunnel) => tunnel.poll(),
+            Self::Awg(tunnel) => tunnel.poll(),
         }
     }
 
@@ -44,7 +70,9 @@ impl Connection {
         match self {
             Self::Socks(tunnel) => tunnel.is_ready(),
             Self::Vpn(vpn) => vpn.is_ready(),
-            Self::Apps(tunnel) => tunnel.is_ready(),
+            #[cfg(windows)]
+Self::Apps(tunnel) => tunnel.is_ready(),
+            Self::Awg(tunnel) => tunnel.is_ready(),
         }
     }
 
@@ -52,7 +80,9 @@ impl Connection {
         match self {
             Self::Socks(tunnel) => tunnel.stop(),
             Self::Vpn(vpn) => vpn.stop(),
-            Self::Apps(tunnel) => tunnel.stop(),
+            #[cfg(windows)]
+Self::Apps(tunnel) => tunnel.stop(),
+            Self::Awg(tunnel) => tunnel.stop(),
         }
     }
 }
@@ -255,6 +285,9 @@ impl Client {
     }
 
     fn set_mode(&mut self, mode: Mode) -> Result<(), String> {
+        if matches!(mode,Mode::Awg|Mode::Vless) || matches!(self.draft.mode,Mode::Awg|Mode::Vless) {
+            return Err("AWG: выберите другой профиль.".into());
+        }
         if self.draft.mode != mode {
             if let Some(index) = self.profiles.selected {
                 let mut updated = self.profiles.clone();
@@ -274,6 +307,21 @@ impl Client {
     }
 
     fn prepared_profile(&self) -> Result<SavedProfile, String> {
+        if self.draft.mode == Mode::Awg {
+            let mut profile = self.draft.clone();
+            profile.name = profile.name.trim().to_owned();
+            if profile.name.is_empty() {return Err("Enter a profile name.".into());}
+            if !self.password.trim().is_empty() {
+                let config = self.password.trim().trim_start_matches('\u{feff}');
+                let decoded = awg_import::decode(config)?;
+                let config = decoded.as_str();
+                let endpoint = awg::validate(config)?;
+                profile.connection = tunnel::Profile { server:endpoint, user:"AWG".into(), ..Default::default() };
+                profile.encrypted_secret = Some(credentials::encrypt(config).map_err(|e|e.to_string())?);
+            }
+            if profile.encrypted_secret.is_none() {return Err("AWG: выберите .conf или вставьте конфигурацию либо ссылку vpn://.".into());}
+            return Ok(profile);
+        }
         let mut profile = self.settings()?;
         if profile.name.is_empty() {
             return Err("Enter a profile name.".into());
@@ -284,7 +332,7 @@ impl Client {
             }
             profile.encrypted_secret =
                 Some(credentials::encrypt(&self.password).map_err(|error| {
-                    format!("Windows could not protect the SSH credential: {error}")
+                    if cfg!(windows){format!("Windows could not protect the SSH credential: {error}")}else{format!("Keychain: {error}")}
                 })?);
         }
         Ok(profile)
@@ -351,7 +399,7 @@ impl Client {
         }
     }
 
-    fn poll_disconnect(&mut self) {
+    fn poll_disconnect(&mut self, switching: bool) -> bool {
         if self
             .disconnecting
             .as_ref()
@@ -365,14 +413,17 @@ impl Client {
                 .map_err(|_| "VPN cleanup worker stopped unexpectedly.".to_owned())
                 .and_then(|result| result.map_err(|error| error.to_string()));
             self.active_profile = None;
-            self.report(result, Some("Туннель отключён."));
+            let stopped = result.is_ok();
+            self.report(result, (!switching).then_some("Туннель отключён."));
+            return stopped;
         }
+        false
     }
 
     fn connect_profile(&mut self, index: usize) -> Result<(), String> {
         self.ensure_saved()?;
         let profile = self.profiles.entries[index].clone();
-        profile.connection.validate()?;
+        if matches!(profile.mode, Mode::SystemVpn|Mode::Socks5) { profile.connection.validate()?; }
         let secret = match Self::connection_secret(&profile) {
             Ok(secret) => secret,
             Err(error) => {
@@ -386,7 +437,7 @@ impl Client {
     fn connection_secret(profile: &SavedProfile) -> Result<String, String> {
         match &profile.encrypted_secret {
             Some(encrypted) => credentials::decrypt(encrypted).map_err(|_| {
-                "Windows could not unlock this credential. Enter it again in Edit.".into()
+                if cfg!(windows){"Windows could not unlock this credential. Enter it again in Edit.".into()}else{"Cannot unlock credential in macOS Keychain.".into()}
             }),
             None if profile.authentication == Authentication::Password => {
                 Err("Enter the SSH password and save the profile before connecting.".into())
@@ -417,11 +468,13 @@ impl Client {
 
     fn start_connection(
         &mut self,
-        mut profile: SavedProfile,
+        profile: SavedProfile,
         secret: String,
         index: Option<usize>,
     ) -> Result<(), String> {
+        #[cfg(windows)] let mut profile=profile;
         let password_auth = profile.authentication == Authentication::Password;
+        #[cfg(windows)]
         if let Some(index) = index {
             if profile.adapter_id.is_none() {
                 let id = vpn::new_adapter_id()?;
@@ -435,9 +488,17 @@ impl Client {
                 profile.adapter_id = Some(id);
             }
         }
+        #[cfg(target_os="macos")]
+        if profile.ipv4_routing.by_application && profile.mode!=Mode::Socks5{return Err("Per-app routing requires Windows.".into())}
         let active_profile = ActiveProfile::new(&profile, index);
         self.tunnel = Some(match profile.mode {
-            Mode::SystemVpn if profile.ipv4_routing.by_application => {
+            Mode::Awg | Mode::Vless => {
+                let vless = profile.mode == Mode::Vless;
+                let config = if vless { vless::selected_link(&profile,secret)? } else { secret };
+                Connection::Awg(awg::Tunnel::start(config, profile.ipv4_routing, self.directory.clone()?,vless)?)
+            },
+            #[cfg(windows)]
+Mode::SystemVpn if profile.ipv4_routing.by_application => {
                 Connection::Apps(app_tunnel::AppTunnel::start(
                     &profile.connection,
                     password_auth,
@@ -574,18 +635,19 @@ mod tests {
             wait.recv().unwrap();
             Ok(())
         }));
-        client.poll_disconnect();
+        client.poll_disconnect(false);
         assert!(client.disconnecting.is_some());
         finish.send(()).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while client.disconnecting.is_some() && std::time::Instant::now() < deadline {
-            client.poll_disconnect();
+            client.poll_disconnect(false);
             thread::yield_now();
         }
         assert!(client.disconnecting.is_none());
     }
 }
 
+#[cfg(windows)]
 fn set_taskbar_identity() {
     #[link(name = "shell32")]
     unsafe extern "system" {
@@ -600,6 +662,7 @@ fn set_taskbar_identity() {
     unsafe { SetCurrentProcessExplicitAppUserModelID(wide.as_ptr()) };
 }
 
+#[cfg(windows)]
 fn set_window_icons(hwnd: windows_sys::Win32::Foundation::HWND) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED,
@@ -636,6 +699,7 @@ fn set_window_icons(hwnd: windows_sys::Win32::Foundation::HWND) {
 }
 
 fn main() -> eframe::Result {
+#[cfg(windows)]
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--vpn-service")
@@ -645,6 +709,8 @@ fn main() -> eframe::Result {
     if let Some(result) = askpass::run_helper() {
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
+#[cfg(windows)]
+    let (instance,elevated_scope,elevated_profile) = {
     let instance_name = instance::Instance::name();
     let mut args = std::env::args_os().skip(1);
     let elevated_scope = args
@@ -666,15 +732,21 @@ fn main() -> eframe::Result {
     } else if instance::Instance::activate_existing(&instance_name) {
         return Ok(());
     }
-    let debug_ui = cfg!(debug_assertions);
+
     let Some(instance) = instance::Instance::claim(&instance_name)
         .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?
     else {
         return Ok(());
     };
+    (instance,elevated_scope,elevated_profile)
+    };
+    let debug_ui=cfg!(debug_assertions);
+    #[cfg(target_os="macos")]
+    let _lock=match mac::claim(){Ok(Some(lock))=>lock,Ok(None)=>return Ok(()),Err(e)=>return Err(eframe::Error::AppCreation(Box::new(e)))};
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1000.0, 660.0])
         .with_min_inner_size([700.0, 520.0]);
+#[cfg(windows)]
     set_taskbar_identity();
     if let Ok(icon) = image::load_from_memory_with_format(
         include_bytes!("../assets/ssh-tunnel-logo.png"),
@@ -699,7 +771,9 @@ fn main() -> eframe::Result {
         },
         options,
         Box::new(move |cc| {
+            #[cfg_attr(target_os="macos",allow(unused_mut))]
             let mut client = Client::new();
+#[cfg(windows)]
             if let Some(scope) = elevated_scope {
                 let result = if elevation::profile_scope().ok() == Some(scope) {
                     match elevated_profile.or(client.profiles.selected) {
@@ -719,8 +793,11 @@ fn main() -> eframe::Result {
                 };
                 client.report(result, None);
             }
+            #[cfg_attr(target_os="macos",allow(unused_mut))]
             let mut desktop = ui::Desktop::new(&cc.egui_ctx, client)?;
+#[cfg(windows)]
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+#[cfg(windows)]
             if let RawWindowHandle::Win32(handle) = cc.window_handle()?.as_raw() {
                 set_window_icons(handle.hwnd.get() as _);
                 desktop.instance_listener =

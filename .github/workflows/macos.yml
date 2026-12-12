@@ -1,0 +1,27 @@
+name: Build macOS ARM64
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: macos/net/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+      - run: bash macos/build.command
+        env:
+          RUSTUP_TOOLCHAIN: stable
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SSH-Tunnel-macos-arm64
+          path: билды/macOS/ssh-tunnel-macos-arm64.dmg
+          if-no-files-found: error

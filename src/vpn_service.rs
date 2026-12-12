@@ -41,6 +41,8 @@ static STOP: AtomicBool = AtomicBool::new(false);
 #[serde(tag = "mode", content = "config", deny_unknown_fields)]
 pub(crate) enum ServiceRequest {
     System(Request),
+    Awg(crate::awg::Request),
+    Vless(crate::awg::Request),
     Apps {
         server: Ipv4Addr,
         port: u16,
@@ -243,8 +245,9 @@ impl Channel {
         // Once submitted, let setup finish and pass the live channel to the
         // disconnect worker so cancellation also waits for route cleanup.
         channel.send(&payload).map_err(|error| error.to_string())?;
+        let cancellation = if matches!(request, ServiceRequest::Awg(_) | ServiceRequest::Vless(_)) { cancelled } else { &STOP };
         let status = channel
-            .wait(4096, Duration::from_secs(60), &STOP)
+            .wait(4096, Duration::from_secs(60), cancellation)
             .map_err(|error| error.to_string())?;
         if status != b"ok" {
             return Err(
@@ -491,6 +494,33 @@ fn serve_connection(channel: &mut Channel, driver: &wintun::Wintun, adapters: &A
             .map_err(|_| "Недопустимый запрос службы VPN.".to_owned())?;
         let request = match request {
             ServiceRequest::System(request) => request,
+            ServiceRequest::Vless(config) => {
+                let settings=crate::vless::configuration(&config.config,&config.routes,config.split)?;
+                let mut engine=crate::app_tunnel::Engine::launch(settings)?;
+                let result=(|| {
+                    let start=Instant::now();
+                    let mut ready=false;
+                    while !STOP.load(Ordering::Acquire) && client_session==unsafe{WTSGetActiveConsoleSessionId()} {
+                        if channel.receive(0).map_err(|e|e.to_string())?.is_some(){break}
+                        if engine.poll().map_err(|_|"VLESS: ошибка запуска sing-box.")? && !ready {
+                            channel.send(b"ok").map_err(|e|e.to_string())?;
+                            ready=true;
+                        }
+                        if !ready && start.elapsed()>Duration::from_secs(30){return Err("VLESS: ошибка запуска sing-box.".into())}
+                        std::thread::sleep(Duration::from_millis(30));
+                    }
+                    Ok(())
+                })();
+                return result.and(engine.stop());
+            }
+            ServiceRequest::Awg(config) => {
+                return crate::awg::serve(config, |ready| {
+                    if STOP.load(Ordering::Acquire) || client_session != unsafe { WTSGetActiveConsoleSessionId() }
+                        || channel.receive(0).map_err(|e|e.to_string())?.is_some() {return Ok(false);}
+                    if ready {channel.send(b"ok").map_err(|e|e.to_string())?;}
+                    Ok(true)
+                });
+            }
             ServiceRequest::Apps {
                 server,
                 port,

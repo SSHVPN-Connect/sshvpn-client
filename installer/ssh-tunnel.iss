@@ -28,7 +28,7 @@ OutputBaseFilename=ssh-tunnel-setup-x64
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
-CloseApplicationsFilter=ssh-tunnel.exe,wintun.dll,sing-box.exe,libcronet.dll
+CloseApplicationsFilter=ssh-tunnel.exe,ssh-tunnel-awg.exe,wintun.dll,sing-box.exe,libcronet.dll
 RestartApplications=no
 WizardStyle=modern
 
@@ -42,15 +42,23 @@ russian.StopClientError=Не удалось закрыть SSH Tunnel. Выйд�
 
 [Files]
 Source: "stop-client.ps1"; Flags: dontcopy
+#if FileExists("..\target\extras\zap.zip")
+Source: "..\target\extras\zap.zip"; DestDir: "{app}"; DestName: "flowseal-2.0.0.zip"; Flags: ignoreversion
+#endif
+Source: "tools-zapret.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\diagnostics\*"; DestDir: "{app}\diagnostics"; Flags: ignoreversion
 Source: "network-service.ps1"; Flags: dontcopy
 Source: "network-service.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\ssh-tunnel.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\ssh-tunnel-awg.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\AWG-LICENSES.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#PayloadDir}\wintun.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\WINTUN-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\sing-box.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#PayloadDir}\libcronet.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#PayloadDir}\SING-BOX-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "sing-box-source.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\Twemoji-LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\assets\fonts\Inter-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\assets\fonts\IBMPlexMono-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
@@ -62,7 +70,15 @@ Name: "{commondesktop}\SSH Tunnel"; Filename: "{app}\ssh-tunnel.exe"; WorkingDir
 Filename: "{app}\ssh-tunnel.exe"; Description: "{cm:LaunchProgram,SSH Tunnel}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\ssh-tunnel.exe"; Flags: nowait runasoriginaluser; Check: RestartFromUpdate
 
+[InstallDelete]
+Type: files; Name: "{app}\media-check\manifest.json"
+Type: files; Name: "{app}\media-check\voice.js"
+Type: files; Name: "{app}\media-check\worker.js"
+Type: files; Name: "{app}\media-check\bridge.js"
+Type: dirifempty; Name: "{app}\media-check"
+
 [UninstallDelete]
+Type: filesandordirs; Name: "{app}\Flowseal"
 Type: files; Name: "{app}\pending-update.exe"
 Type: files; Name: "{app}\vpn-service-startup.log"
 Type: files; Name: "{app}\vpn-service-timing.log"
@@ -101,9 +117,20 @@ begin
   end;
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function StopClient(const Options: String): Boolean;
 var
   Status: Integer;
+begin
+  Status := -1;
+  Result := Exec(
+    ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    ExpandConstant('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{tmp}\stop-client.ps1" -InstallDir "{app}"') + Options,
+    ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Status) and (Status = 0);
+  if not Result then
+    Log('SSH Tunnel shutdown failed' + Options + ' exit code ' + IntToStr(Status));
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if CompareText(ExpandConstant('{app}'), ExpandConstant('{autopf}\SSH Tunnel')) <> 0 then
@@ -114,17 +141,19 @@ begin
   if not FileExists(ExpandConstant('{app}\ssh-tunnel.exe')) then
     Exit;
   ExtractTemporaryFile('stop-client.ps1');
-  if not Exec(
-    ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    ExpandConstant('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{tmp}\stop-client.ps1" -InstallDir "{app}"'),
-    '', SW_HIDE, ewWaitUntilTerminated, Status) or (Status <> 0) then
+  if not StopClient('') then
   begin
     Result := ExpandConstant('{cm:StopClientError}');
     Exit;
   end;
   ExtractTemporaryFile('network-service.ps1');
   if not NetworkService('Stop', ExpandConstant('{tmp}\network-service.ps1')) then
-    Result := 'Could not stop the SSH Tunnel Network service.' + NetworkError;
+    Result := 'Could not stop the SSH Tunnel Network service.' + NetworkError
+  else if not StopClient(' -AfterServiceStop') then
+  begin
+    Result := ExpandConstant('{cm:StopClientError}');
+    NetworkService('Install', ExpandConstant('{tmp}\network-service.ps1'));
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -135,7 +164,16 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Code: Integer;
 begin
+  if (CurUninstallStep = usUninstall) and DirExists(ExpandConstant('{app}\Flowseal')) then
+  begin
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      ExpandConstant('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{app}\tools-zapret.ps1" -Action Remove'),
+      ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      RaiseException('Could not remove SSH Tunnel Zapret.');
+  end;
   if (CurUninstallStep = usUninstall) and
      not NetworkService('Uninstall', ExpandConstant('{app}\network-service.ps1')) then
     RaiseException('Could not remove the SSH Tunnel Network service.' + NetworkError);

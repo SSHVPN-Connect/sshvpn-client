@@ -13,6 +13,14 @@ enum AccessAction {
     Confirm,
 }
 
+#[cfg(target_os="macos")]
+fn moscow_time(value:&str)->Option<String>{
+    let d=value.strip_suffix(" UTC")?;
+    if d.len()!=19 || !d.as_bytes()[0].is_ascii_digit(){return None}
+    let out=std::process::Command::new("/bin/date").env("TZ","UTC").args(["-j","-v+3H","-f","%Y-%m-%d %H:%M:%S",d,"+%Y-%m-%d %H:%M:%S"]).output().ok()?;
+    out.status.success().then(||format!("{} МСК",String::from_utf8_lossy(&out.stdout).trim()))
+}
+#[cfg(windows)]
 fn moscow_time(value: &str) -> Option<String> {
     use windows_sys::Win32::{
         Foundation::{FILETIME, SYSTEMTIME},

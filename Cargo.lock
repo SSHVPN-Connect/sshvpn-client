@@ -2652,19 +2652,24 @@ dependencies = [
 
 [[package]]
 name = "ssh-tunnel"
-version = "5.0.1"
+version = "5.1.0"
 dependencies = [
  "aes-gcm",
  "base64",
  "eframe",
+ "flate2",
  "getrandom 0.4.3",
  "image",
+ "libc",
+ "percent-encoding",
  "raw-window-handle",
  "resvg",
  "serde",
  "serde_json",
  "tempfile",
  "tray-icon",
+ "unicode-segmentation",
+ "url",
  "windows-sys 0.61.2",
  "wintun",
 ]

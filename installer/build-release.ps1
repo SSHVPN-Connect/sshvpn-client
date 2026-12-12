@@ -21,7 +21,7 @@ if (!$CargoTargetDir) { $CargoTargetDir = $target }
 $DependencyDir = (Resolve-Path -LiteralPath $DependencyDir).Path
 $CargoTargetDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CargoTargetDir)
 
-$dependencies = @('wintun.dll', 'WINTUN-LICENSE.txt')
+$dependencies = @('wintun.dll', 'WINTUN-LICENSE.txt', 'ssh-tunnel-awg.exe', 'AWG-LICENSES.txt')
 $appRouting = @('sing-box.exe', 'libcronet.dll', 'SING-BOX-LICENSE.txt')
 if ($appRouting | Where-Object { Test-Path -LiteralPath (Join-Path $DependencyDir $_) }) {
     $dependencies += $appRouting
@@ -45,6 +45,14 @@ if ($DependencyDir -ne $release) {
     }
 }
 
+$diagnostics = Join-Path $DependencyDir 'diagnostics'
+foreach ($file in 'rkn-check.exe','remote.zip') {
+    if (!(Test-Path -LiteralPath (Join-Path $diagnostics $file))) { throw "Missing $file" }
+}
+if ($DependencyDir -ne $release) {
+    $outdir = New-Item -ItemType Directory -Force (Join-Path $release 'diagnostics')
+    Copy-Item -Path (Join-Path $diagnostics '*') -Destination $outdir.FullName -Force
+}
 $stage = Join-Path $target ("installer-build-" + [guid]::NewGuid().ToString('N'))
 $name = 'ssh-tunnel-setup-x64.exe'
 $stagedSetup = Join-Path $stage $name

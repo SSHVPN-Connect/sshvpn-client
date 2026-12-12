@@ -1,3 +1,5 @@
+#[path="tools.rs"]
+mod tools;
 use crate::{Authentication, Client, Connection, Mode};
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, FontId, Frame, Layout, Rect, Response, RichText,
@@ -102,11 +104,36 @@ fn localized_notice(message: String) -> String {
 
 pub(crate) fn tr(label: &str) -> &str {
     if !ENGLISH.get() {
-        return label;
+        return match label{
+            "Invalid IP"=>"Некорректный IP-адрес.",
+            "Invalid port"=>"Порт должен быть от 1 до 65535.",
+            "Invalid URL"=>"Укажите домен или HTTP(S)-адрес без параметров и порта.",
+            "Enter 1–24 sites."=>"Введите от 1 до 24 сайтов.",
+            "RKN Block Checker failed."=>"Не удалось выполнить проверку.",
+            "RKN Block Checker timeout."=>"Время ожидания проверки истекло.",
+            "Invalid report."|"Empty report."=>"Не удалось получить результаты.",
+            "Zapret already running outside SSH Tunnel."=>"Уже запущен другой экземпляр Zapret.",
+            "Stop Zapret before updating."=>"Перед обновлением отключите Zapret.",
+            "Zapret is busy."=>"Дождитесь завершения операции Zapret.",
+            "UAC cancelled."=>"Запрос прав администратора отменён.",
+            "Failed to request elevation."=>"Не удалось запросить права администратора.",
+            "Invalid installation directory."=>"Установите SSH Tunnel в стандартную папку Program Files.",
+            _=>label,
+        };
     }
     match label {
         "0.4.21 · Макет" => "0.4.21 · Preview",
+        "Другое" => "Other",
+        "SSH: проверьте доступ и Python 3.10+ на сервере." => "SSH: check access and Python 3.10+ on the server.",
         "Профили" => "Profiles",
+        "Управление сервером" => "Server management",
+        "Выбранный профиль" => "Selected profile",
+        "Активный профиль" => "Active profile",
+        "Подключается профиль" => "Connecting profile",
+        "Переключение профиля…" => "Switching profiles…",
+        "Выполнено переподключение к другому профилю." => "Switched to another profile.",
+        "Туннель подключён." => "Tunnel connected.",
+        "Туннель отключён." => "Tunnel disconnected.",
         "Сохраните или отмените изменения маршрутизации." => "Save or discard routing changes first.",
         "Новый профиль" => "New profile",
         "Поделиться" => "Share",
@@ -269,9 +296,44 @@ pub(crate) fn tr(label: &str) -> &str {
         "Приглашение активировано. После сохранения выберите SOCKS5 или SSH (VPN)." => {
             "Invitation activated. After saving, select SOCKS5 or SSH (VPN)."
         }
-        "В разработке" => "In development",
-        "Другие протоколы" => "Other protocols",
-        "AWG, Vless и WG в разработке" => "AWG, Vless and WG in development",
+        "AWG: некорректная ссылка vpn://." => "AWG: invalid vpn:// link.",
+        "AWG: нужна ссылка с одной готовой конфигурацией AmneziaWG." => "AWG: a link with one complete AmneziaWG configuration is required.",
+        "Конфигурация AWG" => "AWG configuration",
+        "Открыть .conf" => "Open .conf",
+        "Сервер AWG" => "AWG endpoint",
+        "Вставьте ссылку vpn:// или конфигурацию с одним [Peer]." => "Paste a vpn:// link or a configuration with one [Peer].",
+        "Конфигурация сохранена. Оставьте поле пустым, чтобы сохранить ключи." => "Leave this field empty to keep the saved configuration.",
+        "Маршруты из AllowedIPs. Список CIDR может только сузить их." => "Uses AllowedIPs from the profile. A CIDR list can only narrow those routes.",
+        "AWG: выберите .conf или вставьте конфигурацию либо ссылку vpn://." => "AWG: choose a .conf file or paste a configuration or vpn:// link.",
+        "AWG: проверьте файл .conf, один раздел [Peer], ключи и AllowedIPs." => "AWG: check the .conf file, a single [Peer], keys and AllowedIPs.",
+        "AWG: сервер не подтвердил соединение за 22 секунды." => "AWG: no handshake from the server within 22 seconds.",
+        "AWG: не удалось определить маршрут к серверу." => "AWG: no route to the server.",
+        "AWG: не удалось создать адаптер Wintun." => "AWG: could not create the Wintun adapter.",
+        "AWG: ошибка запуска UDP-туннеля." => "AWG: could not start the UDP tunnel.",
+        "AWG: не удалось настроить адреса, маршруты или DNS." => "AWG: could not configure addresses, routes or DNS.",
+        "AWG: недопустимый размер или запрещённая директива конфигурации." => "AWG: unsupported file size or configuration directive.",
+        "Некорректная ссылка VLESS." => "Invalid VLESS link.",
+        "VLESS: неподдерживаемый транспорт или параметры защиты." => "VLESS: unsupported transport or security settings.",
+        "Не удалось загрузить подписку VLESS по HTTPS." => "Could not download the VLESS subscription over HTTPS.",
+        "В подписке нет поддерживаемых узлов VLESS." => "No supported VLESS servers in this subscription.",
+        "В подписке больше 1024 узлов." => "The subscription contains more than 1024 servers.",
+        "Пинг всех VLESS" => "Ping all VLESS",
+        "Проверка" => "Testing",
+        "Сервер VLESS" => "VLESS server",
+        "Обновить подписку" => "Refresh subscription",
+        "Время до ответа HTTPS через VLESS · cp.cloudflare.com" => "HTTPS response via VLESS · cp.cloudflare.com",
+        "Узлы подписки" => "Subscription servers",
+        "Двойной щелчок подключает к узлу" => "Double-click a server to connect",
+        "Не удалось открыть подписку." => "Could not unlock this subscription.",
+        "Загрузка подписки…" => "Loading subscription…",
+        "Подписка обновлена." => "Subscription updated.",
+        "Нет ответа" => "No reply",
+        "мс" => "ms",
+        "Ссылка VLESS или подписка" => "VLESS link or subscription",
+        "Оставьте поле пустым, чтобы сохранить текущую ссылку." => "Leave blank to keep the current link.",
+        "Вставьте vless:// или HTTPS-ссылку на подписку. После сохранения выберите узел в профиле." => "Paste a vless:// link or HTTPS subscription URL. Save, then select a server in the profile.",
+        "VLESS: ошибка запуска sing-box." => "VLESS: sing-box failed to start.",
+        "Проверить все" => "Test all",
         "Настройка сервера" => "Server setup",
         "Подготавливаем VPN и приглашения…" => {
             "Preparing VPN and invitations…"
@@ -505,6 +567,7 @@ fn paint_toast_content(ui: &mut Ui, toast: &Toast, color: Color32) -> bool {
     response.on_hover_text("Закрыть уведомление").clicked()
 }
 
+#[cfg(windows)]
 enum UpdateJob {
     Check {
         automatic: bool,
@@ -522,17 +585,54 @@ struct Appearance {
     last_id: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ProfileGroup { Ssh, Awg, Vless }
+
+impl ProfileGroup {
+    fn of(mode: Mode) -> Self {
+        match mode {
+            Mode::SystemVpn | Mode::Socks5 => Self::Ssh,
+            Mode::Awg => Self::Awg,
+            Mode::Vless => Self::Vless,
+        }
+    }
+}
+
+fn manages_server(profile: &crate::SavedProfile) -> bool {
+    ProfileGroup::of(profile.mode) == ProfileGroup::Ssh
+        && profile.connection.user == "root" && !profile.connection.is_invited()
+}
+
+fn draw_crown(ui: &Ui, center: egui::Pos2) {
+    let gold = palette(0xffd77a, 0x905900);
+    let points = [(-7., -4.), (-3., -1.), (0., -6.), (3., -1.), (7., -4.),
+        (5., 3.), (-5., 3.), (-7., -4.)];
+    ui.painter().add(egui::Shape::line(
+        points.iter().map(|&(x,y)| center + vec2(x,y)).collect(),
+        Stroke::new(1.45_f32, gold),
+    ));
+    ui.painter().line_segment([center + vec2(-5., 6.), center + vec2(5., 6.)],
+        Stroke::new(1.45_f32, gold));
+}
+
 pub struct Desktop {
     appearance: Appearance,
     client: Client,
     new_profile_editor: Option<Client>,
     profile_setup: Option<JoinHandle<Result<crate::SavedProfile, String>>>,
     assets: Assets,
+#[cfg(windows)]
     running_apps: crate::running_apps::Picker,
     invitations: crate::invite_ui::InviteUi,
     access: crate::invite_ui::InviteUi,
     access_owner: Option<String>,
     profile_tab: ProfileTab,
+    tools: tools::Tools,
+    latency: crate::vless::Latency,
+    pending_switch: Option<(usize, Option<usize>, bool)>,
+    switched_profile: bool,
+    expanded_groups: std::collections::HashSet<ProfileGroup>,
+    sidebar_selection: Option<(usize, ProfileGroup)>,
     routing: Option<crate::profiles::Ipv4Routing>,
     ru_ranges: Option<Result<crate::ru_ranges::RuRanges, String>>,
     ru_worker: Option<JoinHandle<Result<crate::ru_ranges::RuRanges, String>>>,
@@ -540,11 +640,17 @@ pub struct Desktop {
     toasts: Vec<Toast>,
     next_toast_id: u64,
     closing: bool,
+#[cfg(windows)]
     tray: Option<crate::tray::Tray>,
+#[cfg(windows)]
     pub(crate) instance_listener: Option<crate::instance::Listener>,
+#[cfg(windows)]
     tray_initialized: bool,
+#[cfg(windows)]
     update: Option<UpdateJob>,
+#[cfg(windows)]
     check_updates_on_start: bool,
+#[cfg(windows)]
     available_update: Option<String>,
 }
 
@@ -597,11 +703,18 @@ impl Desktop {
             new_profile_editor: None,
             profile_setup: None,
             assets: Assets::load(ctx)?,
-            running_apps: crate::running_apps::Picker::default(),
+        #[cfg(windows)]
+    running_apps: crate::running_apps::Picker::default(),
             invitations: crate::invite_ui::InviteUi::default(),
             access: crate::invite_ui::InviteUi::default(),
             access_owner: None,
             profile_tab: ProfileTab::default(),
+            tools: Default::default(),
+            latency: Default::default(),
+            pending_switch: None,
+            switched_profile: false,
+            expanded_groups: Default::default(),
+            sidebar_selection: None,
             routing: None,
             ru_ranges: None,
             ru_worker: None,
@@ -609,12 +722,18 @@ impl Desktop {
             toasts: Vec::new(),
             next_toast_id: 0,
             closing: false,
-            tray: None,
-            instance_listener: None,
-            tray_initialized: false,
-            update: None,
-            check_updates_on_start: true,
-            available_update: None,
+        #[cfg(windows)]
+    tray: None,
+        #[cfg(windows)]
+    instance_listener: None,
+        #[cfg(windows)]
+    tray_initialized: false,
+        #[cfg(windows)]
+    update: None,
+        #[cfg(windows)]
+    check_updates_on_start: true,
+        #[cfg(windows)]
+    available_update: None,
         })
     }
 
@@ -677,7 +796,29 @@ impl Desktop {
         false
     }
 
+    fn profile_switch_on(&self, index: Option<usize>) -> bool {
+        self.client.tunnel.is_some() && self.client.active_profile.as_ref()
+            .is_some_and(|active| active.index == index)
+    }
+
+    fn request_switch(&mut self, index: usize, node: Option<usize>) {
+        if self.closing || self.client.disconnecting.is_some() || !self.guard_routing() {return}
+        self.pending_switch = Some((index, node, !self.profile_switch_on(Some(index))));
+        self.switched_profile = false;
+        self.client.disconnect();
+    }
+
+    fn toggle_selected(&mut self, index: Option<usize>) {
+        if self.client.tunnel.is_some() && !self.profile_switch_on(index) {
+            if let Some(target) = index { self.request_switch(target, None); }
+        } else {
+            self.change_connection(index);
+        }
+    }
+
     fn change_connection(&mut self, index: Option<usize>) {
+        if self.closing || self.client.disconnecting.is_some() {return}
+        self.switched_profile = false;
         if self.client.tunnel.is_none() && !self.guard_routing() { return; }
         let result = if self.client.tunnel.is_some() {
             self.client.toggle_connection()
@@ -698,7 +839,8 @@ impl Desktop {
             let result = self.client.select(None);
             if result.is_ok() {
                 self.routing = None;
-                self.running_apps.close();
+        #[cfg(windows)]
+        self.running_apps.close();
                 self.client.editing = true;
             }
             self.client.report(result, None);
@@ -723,6 +865,7 @@ impl Desktop {
                             "Настройка адаптера"
                         } else if busy { "Подключение…" } else { "Не подключено" };
 
+#[cfg(windows)]
                     if ui.add_enabled_ui(self.update.is_none(), |ui| compact_pill(ui, "Проверить обновления", 185.0, false)).inner.clicked() {
                         self.check_for_update(false);
                     }
@@ -777,164 +920,121 @@ impl Desktop {
         });
     }
 
-    fn profile_picker(&mut self, ui: &mut Ui) {
+    fn profile_sidebar(&mut self, ui: &mut Ui) {
         let selection = self.client.profiles.selected;
-        let label = selection.map_or(tr("Профили"), |index| {
-            self.client.profiles.entries[index].name.as_str()
-        });
         let mut select = None;
-        let mut add = false;
-        let display = if label.chars().count() > 28 {
-            format!("{}…", label.chars().take(27).collect::<String>())
-        } else {
-            label.to_owned()
-        };
-        let response = egui::menu::menu_custom_button(
-            ui,
-            egui::Button::new("")
-                .min_size(vec2(214.0, 46.0))
-                .corner_radius(10)
-                .fill(rail())
-                .stroke(Stroke::new(1.0_f32, border())),
-            |ui| {
-                ui.set_width(252.0);
-                egui::ScrollArea::vertical()
-                    .max_height(270.0)
-                    .show(ui, |ui| {
-                        if self.client.profiles.entries.is_empty() {
-                            ui.label(tr("Нет сохранённых профилей"));
-                        }
-                        for (index, profile) in self.client.profiles.entries.iter().enumerate() {
-                            ui.push_id(index, |ui| {
-                                let (rect, response, hover) =
-                                    control(ui, vec2(248.0, 47.0), &profile.name);
-                                let selected = selection == Some(index);
-                                ui.painter().rect(
-                                    rect,
-                                    9,
-                                    mix(
-                                        if selected { row() } else { rail() },
-                                        hover_color(),
-                                        hover,
-                                    ),
-                                    Stroke::new(
-                                        1.0_f32,
-                                        if selected {
-                                            border()
-                                        } else {
-                                            Color32::TRANSPARENT
-                                        },
-                                    ),
-                                    StrokeKind::Inside,
-                                );
-                                let icon = Rect::from_min_size(
-                                    rect.min + vec2(7.0, 8.0),
-                                    vec2(31.0, 31.0),
-                                );
-                                ui.painter().rect_filled(
-                                    icon,
-                                    8,
-                                    if selected { accent() } else { row() },
-                                );
-                                self.assets.server.draw_tinted(
-                                    ui,
-                                    icon.min + vec2(5.5, 5.5),
-                                    if selected {
-                                        palette(0x1e320b, 0x243609)
-                                    } else {
-                                        muted()
-                                    },
-                                );
-                                let painter =
-                                    ui.painter().with_clip_rect(rect.shrink2(vec2(8.0, 0.0)));
-                                painter.text(
-                                    rect.min + vec2(47.0, 16.0),
-                                    Align2::LEFT_CENTER,
-                                    &profile.name,
-                                    FontId::proportional(13.0),
-                                    text_color(),
-                                );
-                                painter.text(
-                                    rect.min + vec2(47.0, 32.0),
-                                    Align2::LEFT_CENTER,
-                                    profile.mode.label(),
-                                    FontId::proportional(11.0),
-                                    muted(),
-                                );
-                                if self
-                                    .client
-                                    .active_profile
-                                    .as_ref()
-                                    .and_then(|profile| profile.index)
-                                    == Some(index)
-                                {
-                                    ui.painter().circle_filled(
-                                        rect.right_center() - vec2(10.0, 0.0),
-                                        3.0,
-                                        mint(),
-                                    );
-                                }
-                                if response.on_hover_text(&profile.name).clicked() {
-                                    select = Some(index);
-                                    ui.close_menu();
-                                }
-                            });
-                        }
-                    });
-                ui.add_space(5.0);
-                if ui
-                    .add_enabled_ui(
-                        self.client.directory.is_ok() && self.client.disconnecting.is_none(),
-                        |ui| compact_pill(ui, "Новый профиль", 248.0, false),
-                    )
-                    .inner
-                    .clicked()
-                {
-                    add = true;
-                    ui.close_menu();
+        let width = ui.available_width();
+        ui.spacing_mut().item_spacing.y = 5.0;
+        ui.label(RichText::new(tr("Профили")).strong().size(16.0));
+        let add = ui.add_enabled_ui(
+            self.client.directory.is_ok() && self.client.disconnecting.is_none(),
+            |ui| compact_pill(ui, "Новый профиль", width, false),
+        ).inner.clicked();
+        ui.add_space(4.0);
+        egui::ScrollArea::vertical()
+            .id_salt("profile-list")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let entries = &self.client.profiles.entries;
+                let current = selection.map(|i| (i, ProfileGroup::of(entries[i].mode)));
+                if current != self.sidebar_selection {
+                    self.sidebar_selection = current;
+                    if let Some((_, group)) = current {
+                        self.expanded_groups.insert(group);
+                    }
                 }
-            },
-        )
-        .response
-        .on_hover_text(label);
-        let rect = response.rect;
-        let mark = Rect::from_min_size(rect.min + vec2(6.0, 6.0), vec2(31.0, 31.0));
-        ui.painter().rect_filled(mark, 8, accent());
-        self.assets
-            .server
-            .draw_tinted(ui, mark.min + vec2(5.5, 5.5), palette(0x1e320b, 0x243609));
-        let clip = ui.painter().with_clip_rect(Rect::from_min_max(
-            rect.min + vec2(43.0, 0.0),
-            rect.max - vec2(23.0, 0.0),
-        ));
-        clip.text(
-            rect.min + vec2(44.0, 14.0),
-            Align2::LEFT_CENTER,
-            display,
-            FontId::proportional(17.0),
-            text_color(),
-        );
-        clip.text(
-            rect.min + vec2(44.0, 30.0),
-            Align2::LEFT_CENTER,
-            tr("Профили"),
-            FontId::proportional(11.0),
-            muted(),
-        );
-        paint_menu_arrow(ui, rect);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+                let active = self.client.active_profile.as_ref();
+                let dot = if self.client.tunnel.as_ref().is_some_and(Connection::is_ready) {
+                    mint()
+                } else { Color32::from_rgb(92, 170, 255) };
+                for (group, label) in [(ProfileGroup::Ssh, "SSH"), (ProfileGroup::Awg, "AWG"),(ProfileGroup::Vless, "VLESS")] {
+                    let members = entries.iter().enumerate().filter(|(_, p)| ProfileGroup::of(p.mode) == group);
+                    let count = members.clone().count();
+                    let (rect, response, hover) = ui.push_id(label, |ui| {
+                        control(ui, vec2(ui.available_width(), 40.0), label)
+                    }).inner;
+                    if response.clicked() && !self.expanded_groups.remove(&group) {
+                        self.expanded_groups.insert(group);
+                    }
+                    let open = self.expanded_groups.contains(&group);
+                    let selected = self.tools.page==0 && current.is_some_and(|(_, g)| g == group);
+                    ui.painter().rect_filled(rect, 9, mix(if selected { row() } else { rail() }, hover_color(), hover));
+                    let arrow = rect.left_center() + vec2(16.0, 0.0);
+                    let offsets = if open { [(-4.,-2.),(0.,2.),(4.,-2.)] } else { [(-2.,-4.),(2.,0.),(-2.,4.)] };
+                    ui.painter().add(egui::Shape::line(
+                        offsets.iter().map(|&(x,y)| arrow + vec2(x,y)).collect(),
+                        Stroke::new(1.6_f32, if selected { accent() } else { muted() }),
+                    ));
+                    ui.painter().text(rect.left_center() + vec2(32.,0.), Align2::LEFT_CENTER,
+                        label, FontId::proportional(14.), text_color());
+                    ui.painter().text(rect.right_center() - vec2(12.,0.), Align2::RIGHT_CENTER,
+                        count.to_string(), FontId::proportional(12.), muted());
+                    if !open && active.is_some_and(|p| ProfileGroup::of(p.mode) == group) {
+                        ui.painter().circle_filled(rect.right_center() - vec2(42.,0.), 3.5, dot);
+                    }
+                    if !open { continue; }
+                    if count == 0 {
+                        ui.label(RichText::new(tr("Нет сохранённых профилей")).size(12.).color(muted()));
+                    }
+                    for (index, profile) in members {
+                        ui.push_id(index, |ui| {
+                            let (mut rect, response, hover) = control(ui, vec2(ui.available_width(), 38.0), &profile.name);
+                            rect.min.x += 15.0;
+                            let admin = manages_server(profile);
+                            let selected = self.tools.page==0 && selection == Some(index);
+                            let fill = if selected { hover_color() } else { rail() };
+                            ui.painter().rect_filled(rect, 8, mix(fill, row(), hover));
+                            let tint = if selected { accent() } else { muted() };
+                            self.assets.server.draw_tinted(ui, rect.min + vec2(8.0, 9.0), tint);
+                            let key=(group==ProfileGroup::Vless).then(|| (crate::vless::probe_id(profile),
+                                profile.subscription.as_ref().map_or(0,|s|s.selected)));
+                            let delay=key.and_then(|k|self.latency.values.get(&k));
+                            let testing=key.is_some_and(|k|self.latency.active.contains(&k));
+                            if testing {
+                                egui::Spinner::new().color(accent()).paint_at(ui,
+                                    Rect::from_center_size(rect.right_center()-vec2(28.,0.),vec2(15.,15.)));
+                            } else if let Some(value)=delay {
+                                ui.painter().text(rect.right_center()-vec2(19.,0.),Align2::RIGHT_CENTER,
+                                    latency_label(*value),FontId::proportional(11.),if value.is_some(){mint()}else{muted()});
+                            }
+                            let clip = Rect::from_min_max(rect.min + vec2(33.0, 0.0), rect.max - vec2(if admin || testing { 44.0 } else if delay.is_some(){82.0}else{21.0}, 0.0));
+                            name_text(&ui.painter().with_clip_rect(clip), clip.left_center(),
+                                &profile.name, 14., if selected { text_color() } else { muted() });
+                            if active.and_then(|p| p.index) == Some(index) {
+                                ui.painter().circle_filled(rect.right_center() - vec2(11.0, 0.0), 3.5, dot);
+                            }
+                            let response = if admin {
+                                draw_crown(ui, rect.right_center() - vec2(30., 0.));
+                                response.on_hover_text(format!("{} · {}", profile.name, tr("Управление сервером")))
+                            } else {
+                                response.on_hover_ui(|ui|name_tip(ui,&profile.name))
+                            };
+                            if response.clicked() && !selected {
+                                select = Some(index);
+                            }
+                        });
+                    }
+                    ui.add_space(7.0);
+                }
+                divider(ui);
+                ui.add_space(5.0);
+                self.tools.sidebar(ui);
+            });
         if let Some(index) = select {
             if selection != Some(index) && !self.guard_routing() { return; }
             let result = self.client.select(Some(index));
             if result.is_ok() {
+                self.tools.page=0;
                 if selection != Some(index) {
                     self.routing = None;
-                    self.running_apps.close();
+            #[cfg(windows)]
+        self.running_apps.close();
                 }
             }
             self.client.report(result, None);
         }
         if add {
+            self.tools.page=0;
             self.new_profile();
         }
     }
@@ -945,15 +1045,18 @@ impl Desktop {
         let stopping = self.client.disconnecting.is_some();
         let can_change_mode = !active && !stopping;
         let selected = self.client.profiles.selected;
+        let selected_on = self.profile_switch_on(selected);
         let can_edit_selected = selected.is_some_and(|index| self.client.can_edit_profile(index));
         let invited = selected
             .is_some_and(|index| self.client.profiles.entries[index].connection.is_invited());
-        if invited && self.profile_tab == ProfileTab::Users {
+        let vless = self.client.draft.mode == Mode::Vless;
+        let standalone = self.client.draft.mode == Mode::Awg || vless;
+        if (invited || standalone) && self.profile_tab == ProfileTab::Users {
             self.profile_tab = ProfileTab::Connection;
         }
         let owner = selected.and_then(|index| {
-            let profile = &self.client.profiles.entries[index].connection;
-            (profile.user == "root").then(|| profile.server.trim().to_ascii_lowercase())
+            let profile = &self.client.profiles.entries[index];
+            manages_server(profile).then(|| profile.connection.server.trim().to_ascii_lowercase())
         });
         if self.access_owner != owner {
             self.access_owner = owner;
@@ -972,20 +1075,24 @@ impl Desktop {
             vec2(ui.available_width(), 46.0),
             Layout::left_to_right(Align::Min).with_main_wrap(true),
             |ui| {
-                self.profile_picker(ui);
                 let mut mode = self.client.draft.mode;
-                segments(ui, &mut mode, can_change_mode && selected.is_some());
-                other_protocols_menu(ui);
-                if ui.available_width() >= 330.0 {
-                    ui.add_sized(
-                        [0.0, 46.0],
-                        egui::Label::new(
-                            RichText::new(tr("AWG, Vless и WG в разработке"))
-                                .size(11.0)
-                                .color(muted()),
-                        )
-                        .extend(),
-                    );
+                let width = ui.available_width();
+                let narrow = width < 600.0;
+                let title_width = if narrow { width } else { (width - 428.0).clamp(160.0, 310.0) };
+                let (rect, response) = ui.allocate_exact_size(vec2(title_width, 46.0), Sense::hover());
+                let mark = Rect::from_min_size(rect.min + vec2(0.0, 6.0), vec2(34.0, 34.0));
+                ui.painter().rect_filled(mark, 9, accent());
+                self.assets.server.draw_tinted(ui, mark.min + vec2(7.0, 7.0), palette(0x1e320b, 0x243609));
+                let title = selected.map_or(tr("Профили"), |i| self.client.profiles.entries[i].name.as_str());
+                let painter = ui.painter().with_clip_rect(rect);
+                name_text(&painter, rect.min + vec2(43.,14.), title, 17., text_color());
+                painter.text(rect.min + vec2(43.0, 32.0), Align2::LEFT_CENTER,
+                    if vless { "VLESS" } else if standalone { "AmneziaWG" } else { tr("Выбранный профиль") },
+                    FontId::proportional(11.0), muted());
+                response.on_hover_ui(|ui|name_tip(ui,title));
+                if narrow { ui.end_row(); }
+                if !standalone && selected.is_some() {
+                    segments(ui, &mut mode, can_change_mode);
                 }
                 if can_change_mode && selected.is_some() && mode != self.client.draft.mode {
                     if !self.guard_routing() { return; }
@@ -1061,22 +1168,40 @@ impl Desktop {
                         self.invitations.open(Operation::Share);
                     }
                     if ui
-                        .add_enabled_ui(!stopping, |ui| tunnel_switch(ui, active))
+                        .add_enabled_ui(!stopping, |ui| tunnel_switch(ui, selected_on))
                         .inner
                         .clicked()
                     {
-                        self.change_connection(selected);
+                        self.toggle_selected(selected);
                     }
                 });
             },
         );
+        if self.pending_switch.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(tr("Переключение профиля…"));
+            });
+        } else if active && !selected_on {
+            if let Some(current) = &self.client.active_profile {
+                let ready = self.client.tunnel.as_ref().is_some_and(Connection::is_ready);
+                let label = if ready { "Активный профиль" } else { "Подключается профиль" };
+                ui.horizontal(|ui| {
+                    let tint = if ready { mint() } else { Color32::from_rgb(92,170,255) };
+                    ui.label(RichText::new(format!("●  {}  ·  {}",tr(label),current.mode.label())).color(tint).size(12.));
+                    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(),22.),Sense::hover());
+                    name_text(&ui.painter().with_clip_rect(rect),rect.left_center(),&current.name,13.,text_color());
+                    response.on_hover_ui(|ui| name_tip(ui,&current.name));
+                });
+            }
+        }
         ui.add_space(14.0);
         let panel_height = (viewport_bottom - ui.cursor().top() - 52.0).max(0.0);
         surface(card(), 16, 15).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.set_min_height(panel_height);
             let mut tabs = vec![(ProfileTab::Connection, "Подключение", 126.0)];
-            if !invited {
+            if !invited && !standalone {
                 tabs.push((ProfileTab::Users, "Пользователи", 132.0));
             }
             tabs.push((ProfileTab::Routing, "Маршрутизация", 143.0));
@@ -1111,6 +1236,15 @@ impl Desktop {
                         });
                     });
                     ui.add_space(6.0);
+                    if vless {
+                        self.vless_panel(ui,can_edit_selected);
+                        return;
+                    }
+                    if standalone {
+                        detail_row(ui, "Сервер AWG", &self.client.draft.connection.server);
+                        detail_row(ui, "Способ входа", "AmneziaWG");
+                        return;
+                    }
                     if !invited {
                         detail_row(
                             ui,
@@ -1138,7 +1272,7 @@ impl Desktop {
                     }
                 }
                 ProfileTab::Routing
-                    if selected.is_some() && self.client.draft.mode == Mode::SystemVpn =>
+                    if selected.is_some() && self.client.draft.mode != Mode::Socks5 =>
                 {
                     ui.add_enabled_ui(can_edit_selected, |ui| self.routing_panel(ui));
                 }
@@ -1157,6 +1291,100 @@ impl Desktop {
         });
     }
 
+    fn vless_panel(&mut self,ui:&mut Ui,editable:bool){
+        let Some(index)=self.client.profiles.selected else{return};
+        let profile=&self.client.draft;
+        detail_row(ui,"Сервер VLESS",&profile.connection.server);
+        ui.horizontal_wrapped(|ui|{
+            if self.latency.running() {
+                let (rect,_) = ui.allocate_exact_size(vec2(160.,36.), Sense::hover());
+                ui.painter().rect_filled(rect, 10, row());
+                egui::Spinner::new().color(accent()).paint_at(ui,
+                    Rect::from_center_size(rect.left_center()+vec2(18.,0.),vec2(17.,17.)));
+                let label=format!("{} {}/{}", tr("Проверка"), self.latency.values.len(), self.latency.total);
+                ui.painter().text(rect.left_center()+vec2(35.,0.),Align2::LEFT_CENTER,
+                    label,FontId::proportional(12.),text_color());
+            } else if compact_pill(ui,"Пинг всех VLESS",160.,false).clicked() {
+                self.latency.start(&self.client.profiles.entries);
+            }
+            if let Some(sub)=&profile.subscription {
+                if ui.add_enabled_ui(editable,|ui|compact_pill(ui,"Обновить подписку",184.,false)).inner.clicked(){
+                    let source=sub.source.clone();
+                    let draft=profile.clone();
+                    self.profile_setup=Some(thread::spawn(move||{
+                        let url=crate::credentials::decrypt(&source).map_err(|_|"Не удалось открыть подписку.")?;
+                        crate::vless::prepare(draft,&url)
+                    }));
+                    self.client.editing=true;
+                }
+            }
+        });
+        ui.label(RichText::new(tr("Время до ответа HTTPS через VLESS · cp.cloudflare.com")).color(muted()).size(12.));
+        let Some(sub)=&profile.subscription else{return};
+        ui.add_space(6.);
+        ui.label(RichText::new(format!("{} · {}",tr("Узлы подписки"),sub.nodes.len())).strong());
+        let id=crate::vless::probe_id(profile);
+        ui.label(RichText::new(tr("Двойной щелчок подключает к узлу")).size(12.).color(muted()));
+        let mut pick=None;
+        egui::ScrollArea::vertical().id_salt(("vless-nodes",index)).max_height(280.).show_rows(ui,38.,sub.nodes.len(),|ui,range|{
+            for n in range{
+                let node=&sub.nodes[n];
+                let (rect,response,hover)=control(ui,vec2(ui.available_width(),38.),&node.name);
+                let current=sub.selected==n;
+                ui.painter().rect_filled(rect,8,mix(if current {row()}else{rail()},hover_color(),hover));
+                let clip=ui.painter().with_clip_rect(Rect::from_min_max(rect.min,rect.max-vec2(86.,0.)));
+                name_text(&clip,rect.min+vec2(10.,10.),&node.name,13.,if current{accent()}else{text_color()});
+                clip.text(rect.min+vec2(10.,27.),Align2::LEFT_CENTER,&node.endpoint,FontId::proportional(11.),muted());
+                if self.latency.active.contains(&(id,n)) {
+                    egui::Spinner::new().color(accent()).paint_at(ui,
+                        Rect::from_center_size(rect.right_center()-vec2(21.,0.),vec2(16.,16.)));
+                } else if let Some(delay)=self.latency.values.get(&(id,n)){
+                    ui.painter().text(rect.right_center()-vec2(12.,0.),Align2::RIGHT_CENTER,latency_label(*delay),
+                        FontId::proportional(12.),if delay.is_some(){mint()}else{muted()});
+                }
+                if response.double_clicked() {
+                    pick=Some((n,true));
+                } else if response.clicked() && !current && editable {
+                    pick=Some((n,false));
+                }
+            }
+        });
+        if let Some((n,connect))=pick {
+            self.select_vless_node(index,n,connect);
+        }
+    }
+
+    fn select_vless_node(&mut self,index:usize,n:usize,connect:bool) {
+        if self.closing || self.client.disconnecting.is_some() || self.client.editing
+            || self.client.profiles.selected!=Some(index) || !self.guard_routing() {return}
+        let Some(p)=self.client.profiles.entries.get(index) else{return};
+        let Some(sub)=&p.subscription else{return};
+        let Some(node)=sub.nodes.get(n) else{return};
+        if connect && self.client.tunnel.is_some() {
+            if self.client.active_profile.as_ref().and_then(|a|a.index)==Some(index)
+                && sub.selected==n {return}
+            // Wait for the previous TUN and its routes to be released before starting another.
+            self.request_switch(index,Some(n));
+            return;
+        }
+        if !self.client.can_edit_profile(index) {return}
+        if sub.selected!=n {
+            let mut updated=self.client.profiles.clone();
+            let entry=&mut updated.entries[index];
+            entry.subscription.as_mut().unwrap().selected=n;
+            entry.connection.server=node.endpoint.clone();
+            if let Err(e)=self.client.store(updated) {
+                self.client.report(Err(e),None);
+                return;
+            }
+            self.client.load_selection();
+        }
+        if connect {
+            let result=self.client.connect_profile(index);
+            self.client.report(result,None);
+        }
+    }
+
     fn routing_panel(&mut self, ui: &mut Ui) {
         if self.routing.is_none() {
             self.ru_ranges = None;
@@ -1164,7 +1392,8 @@ impl Desktop {
         let routing = self
             .routing
             .get_or_insert_with(|| self.client.draft.ipv4_routing.clone());
-        let picking = self.running_apps.is_open();
+        #[cfg(windows)] let picking = self.running_apps.is_open();
+        #[cfg(target_os="macos")] let picking=false;
         ui.label(
             RichText::new(if picking {
                 "Запущенные приложения"
@@ -1178,8 +1407,11 @@ impl Desktop {
         routing_fields(
             ui,
             routing,
+#[cfg(windows)]
             &mut self.running_apps,
             &mut self.client.notices,
+            self.client.draft.mode == Mode::Awg,
+            self.client.draft.mode == Mode::Vless,
         );
         if picking {
             return;
@@ -1385,6 +1617,52 @@ impl Desktop {
     }
 
     fn profile_fields(&mut self, ui: &mut Ui) {
+        if self.client.draft.mode == Mode::Vless {
+            field(ui,"Имя профиля",&mut self.client.draft.name,"Необязательно",false);
+            ui.add_space(10.0);
+            field(ui,"Ссылка VLESS или подписка",&mut self.client.password,"vless://…  /  https://…",true);
+            let note=if self.client.draft.encrypted_secret.is_some() {
+                "Оставьте поле пустым, чтобы сохранить текущую ссылку."
+            } else {
+                "Вставьте vless:// или HTTPS-ссылку на подписку. После сохранения выберите узел в профиле."
+            };
+            ui.label(RichText::new(tr(note)).color(muted()).size(12.0));
+            return;
+        }
+        if self.client.draft.mode == Mode::Awg {
+            field(ui, "Имя профиля", &mut self.client.draft.name, "AmneziaWG", false);
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                field_label(ui,"Конфигурация AWG");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if compact_pill(ui,"Открыть .conf",136.0,false).clicked() {
+                        let result = select_file(tr("Открыть .conf"),"AmneziaWG (*.conf)\0*.conf\0\0").and_then(|path|{
+                            if let Some(path)=path {
+                                if path.metadata().map_err(|e|e.to_string())?.len()>65536 {return Err("AWG: .conf > 64 KiB".into())}
+                                let text=std::fs::read_to_string(&path).map_err(|e|e.to_string())?;
+                                if self.client.draft.name.is_empty() {
+                                    self.client.draft.name=path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                                }
+                                self.client.password=text;
+                            }
+                            Ok(())
+                        });
+                        self.client.report(result,None);
+                    }
+                });
+            });
+            let note=if self.client.draft.encrypted_secret.is_some() {
+                "Конфигурация сохранена. Оставьте поле пустым, чтобы сохранить ключи."
+            } else {"Вставьте ссылку vpn:// или конфигурацию с одним [Peer]."};
+            ui.label(RichText::new(tr(note)).size(12.0).color(muted()));
+            ui.add_space(6.0);
+            surface(rail(),9,8).show(ui,|ui|{
+                ui.add(egui::TextEdit::multiline(&mut self.client.password).id_salt("awg-config").password(true)
+                    .char_limit(65536).desired_width(f32::INFINITY).desired_rows(4).frame(false)
+                    .hint_text("vpn://…   /   [Interface] … [Peer]"));
+            });
+            return;
+        }
         if self.client.draft.connection.is_invited() {
             field(
                 ui,
@@ -1424,6 +1702,17 @@ impl Desktop {
     }
 
     fn save_profile(&mut self) -> Result<(), String> {
+        if self.client.draft.mode==Mode::Vless {
+            let profile=self.client.draft.clone();
+            let input=self.client.password.clone();
+            if input.trim().starts_with("https://") {
+                self.profile_setup=Some(thread::spawn(move||crate::vless::prepare(profile,&input)));
+            } else {
+                self.client.save_prepared_profile(crate::vless::prepare(profile,&input)?)?;
+                self.client.report(Ok(()),Some("Профиль сохранён."));
+            }
+            return Ok(());
+        }
         let profile = self.client.prepared_profile()?;
         if self.client.profiles.selected.is_none() && profile.connection.user == "root" {
             let secret = Client::connection_secret(&profile)?;
@@ -1438,6 +1727,7 @@ impl Desktop {
         Ok(())
     }
 
+#[cfg(windows)]
     fn check_for_update(&mut self, automatic: bool) {
         self.update = Some(UpdateJob::Check {
             automatic,
@@ -1445,6 +1735,7 @@ impl Desktop {
         });
     }
 
+#[cfg(windows)]
     fn update_block_reason(&self) -> Option<&'static str> {
         if self.client.tunnel.is_some() || self.client.disconnecting.is_some() {
             return Some("Отключите туннель перед обновлением.");
@@ -1461,6 +1752,7 @@ impl Desktop {
         None
     }
 
+#[cfg(windows)]
     fn update_dialog(&mut self, ctx: &egui::Context) {
         let Some(version) = self.available_update.as_ref() else {
             return;
@@ -1552,6 +1844,7 @@ impl Desktop {
         }
     }
 
+#[cfg(windows)]
     fn poll_update(&mut self, ctx: &egui::Context) {
         let finished = match &self.update {
             Some(UpdateJob::Check { worker, .. }) => worker.is_finished(),
@@ -1628,7 +1921,8 @@ impl Desktop {
             if result.is_ok() {
                 self.client.editing = false;
                 self.routing = None;
-                self.running_apps.close();
+        #[cfg(windows)]
+        self.running_apps.close();
             }
             self.client.report(result, Some("Профиль удалён."));
         } else if cancel || modal.should_close() {
@@ -1642,6 +1936,7 @@ impl Desktop {
             .as_ref()
             .is_some_and(|worker| worker.is_finished())
         {
+            let vless=self.client.draft.mode==Mode::Vless;
             let result = self
                 .profile_setup
                 .take()
@@ -1651,9 +1946,9 @@ impl Desktop {
                 .and_then(|profile| self.client.save_prepared_profile(profile));
             let saved = result.is_ok();
             self.client
-                .report(result, Some("Сервер настроен. Профиль сохранён."));
+                .report(result, Some(if vless {"Подписка обновлена."} else {"Сервер настроен. Профиль сохранён."}));
             if saved {
-                self.access.refresh();
+                if !vless {self.access.refresh();}
                 return;
             }
         }
@@ -1666,6 +1961,10 @@ impl Desktop {
             ui.set_width(width - 44.0);
             if self.profile_setup.is_some() {
                 ctx.request_repaint_after(Duration::from_millis(120));
+                if self.client.draft.mode==Mode::Vless {
+                    ui.horizontal(|ui|{ui.spinner();ui.label(tr("Загрузка подписки…"));});
+                    return false;
+                }
                 ui.heading(tr("Настройка сервера"));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -1701,16 +2000,27 @@ impl Desktop {
                 let importing = self.invitations.is_import_open();
                 surface(rail(), 11, 4).show(ui, |ui| {
                     let options = [
-                        (false, "Подключение к серверу", 178.0),
-                        (true, "По приглашению", 136.0),
+                        (0, "SSH", 72.0),
+                        (1, "По приглашению", 136.0),
+                        (2, "AWG", 74.0),
+                        (3, "VLESS", 82.0),
                     ];
                     if let Some(selected) = ui
                         .add_enabled_ui(self.invitations.can_leave_import(), |ui| {
-                            selection_group(ui, "profile-source", importing, &options)
+                            selection_group(ui, "profile-source", if importing {1} else if self.client.draft.mode == Mode::Awg {2} else if self.client.draft.mode == Mode::Vless {3} else {0}, &options)
                         })
                         .inner
                     {
-                        if selected {
+                        let next = match selected { 2=>Mode::Awg,3=>Mode::Vless,_=>Mode::SystemVpn };
+                        if ProfileGroup::of(next) != ProfileGroup::of(self.client.draft.mode) {
+                            self.client.password.clear();
+                            self.client.draft = crate::SavedProfile {
+                                mode: next,
+                                name: self.client.draft.name.clone(),
+                                ..Default::default()
+                            };
+                        }
+                        if selected == 1 {
                             self.invitations.open(crate::invite_ui::Operation::Import);
                         } else {
                             self.invitations.close_import();
@@ -1752,10 +2062,12 @@ impl Desktop {
     }
 }
 
+#[cfg(windows)]
 fn select_application() -> Result<Option<std::path::PathBuf>, String> {
     select_file("Выбрать приложение", "Приложения (*.exe)\0*.exe\0\0")
 }
 
+#[cfg(windows)]
 fn select_file(title: &str, filter: &str) -> Result<Option<std::path::PathBuf>, String> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::UI::Controls::Dialogs::*;
@@ -1846,22 +2158,38 @@ impl Desktop {
     }
 
     fn paint(&mut self, ctx: &egui::Context) {
+        self.tools.poll(ctx);
+        self.latency.poll();
+        if self.latency.running(){ctx.request_repaint_after(Duration::from_millis(100));}
         egui::CentralPanel::default()
             .frame(rounded(card(), 0, 0))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 self.appbar(ui);
                 divider(ui);
-                let viewport_bottom = ui.available_rect_before_wrap().bottom();
+                let mut content = ui.available_rect_before_wrap();
+                let width = (content.width() * 0.22).clamp(184.0, 226.0);
+                let sidebar = Rect::from_min_size(content.min, vec2(width, content.height()));
+                ui.painter().rect_filled(sidebar, 0, rail());
+                ui.painter().line_segment([sidebar.right_top(), sidebar.right_bottom()], Stroke::new(1.0_f32, border()));
+                let mut left = ui.new_child(egui::UiBuilder::new().id_salt("sidebar")
+                    .max_rect(sidebar.shrink2(vec2(10.0, 16.0))));
+                self.profile_sidebar(&mut left);
+                content.min.x = sidebar.right();
+                let mut main = ui.new_child(egui::UiBuilder::new().id_salt(("main",self.tools.page)).max_rect(content));
+                main.set_clip_rect(content);
+                let ui = &mut main;
+                let viewport_bottom = content.bottom();
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         egui::Frame::NONE
-                            .inner_margin(egui::Margin::symmetric(24, 20))
+                            .inner_margin(egui::Margin::symmetric(16, 16))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
                                 ui.spacing_mut().item_spacing.y = 6.0;
-                                self.dashboard(ui, viewport_bottom);
+                                if self.tools.page==0 {self.dashboard(ui, viewport_bottom);}
+                                else {self.tools.paint(ui,&self.client);}
                             });
                     });
             });
@@ -1888,6 +2216,7 @@ impl Desktop {
             self.access.refresh();
         }
         self.confirm_profile_deletion(ctx);
+#[cfg(windows)]
         self.update_dialog(ctx);
         self.show_toasts(ctx);
     }
@@ -1895,6 +2224,8 @@ impl Desktop {
 
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(target_os="macos")] let _=frame;
+        #[cfg(windows)] {
         if !self.tray_initialized {
             self.tray_initialized = true;
             match crate::tray::Tray::new(ctx, frame) {
@@ -1926,17 +2257,35 @@ impl eframe::App for Desktop {
             }
             self.poll_update(ctx);
         }
+        }
         if ctx.input(|input| input.viewport().close_requested()) {
+            #[cfg(windows)]
             if !self.closing && self.tray.is_some() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 crate::tray::hide(frame);
-            } else if self.client.tunnel.is_some() || self.client.disconnecting.is_some() {
+            }
+            #[cfg(windows)] let close=self.closing || self.tray.is_none();
+            #[cfg(target_os="macos")] let close=true;
+            if close && (self.client.tunnel.is_some() || self.client.disconnecting.is_some()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.closing = true;
                 self.client.disconnect();
             }
         }
-        self.client.poll_disconnect();
+        let stopped=self.client.poll_disconnect(self.pending_switch.is_some());
+        if self.client.disconnecting.is_none() {
+            if let Some((index,node,changed))=self.pending_switch.take() {
+                if stopped && !self.closing && self.client.profiles.entries.get(index).is_some() {
+
+                    if let Some(n)=node {
+                        self.select_vless_node(index,n,true);
+                    } else {
+                        self.change_connection(Some(index));
+                    }
+                    self.switched_profile=changed && self.client.tunnel.is_some();
+                }
+            }
+        }
         if self.closing && self.client.disconnecting.is_none() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
@@ -1944,10 +2293,11 @@ impl eframe::App for Desktop {
         if let Some(tunnel) = &mut self.client.tunnel {
             let was_ready = tunnel.is_ready();
             if let Err(error) = tunnel.poll() {
+                self.switched_profile=false;
                 self.client.report(Err(error), None);
                 self.client.disconnect();
             } else {
-                if !was_ready && tunnel.is_ready() {
+                if (!was_ready || self.switched_profile) && tunnel.is_ready() {
                     if let Some(profile) = &self.client.active_profile {
                         self.appearance.last_id = profile.index
                             .and_then(|i| self.client.profiles.entries.get(i))
@@ -1956,7 +2306,10 @@ impl eframe::App for Desktop {
                         self.appearance.last = Some((profile.name.clone(), profile.server.clone()));
                         self.save_appearance();
                     }
-                    self.client.report(Ok(()), Some("Туннель подключён."));
+                    let message = if std::mem::take(&mut self.switched_profile) {
+                        "Выполнено переподключение к другому профилю."
+                    } else { "Туннель подключён." };
+                    self.client.report(Ok(()), Some(message));
                 }
                 ctx.request_repaint_after(Duration::from_millis(400));
             }
@@ -2004,6 +2357,15 @@ fn mix(from: Color32, to: Color32, factor: f32) -> Color32 {
     egui::lerp(egui::Rgba::from(from)..=egui::Rgba::from(to), factor).into()
 }
 
+#[cfg(target_os="macos")]
+fn select_file(_: &str,_:&str)->Result<Option<std::path::PathBuf>,String>{
+    let out=std::process::Command::new("/usr/bin/osascript").args(["-e","POSIX path of (choose file)"]).output().map_err(|e|e.to_string())?;
+    if !out.status.success(){return Ok(None)}
+    Ok(Some(std::path::PathBuf::from(String::from_utf8_lossy(&out.stdout).trim_end_matches('\n'))))
+}
+#[cfg(target_os="macos")]
+fn windows_allows_motion()->bool{true}
+#[cfg(windows)]
 fn windows_allows_motion() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION,
@@ -2280,6 +2642,8 @@ fn action_icon(label: &str) -> IconPaths {
         | "Весь IPv4-трафик"
         | "Список CIDR"
         | "По приложениям"
+        | "AWG"
+        | "AllowedIPs"
         | "SSH (VPN)"
         | "SOCKS5" => &[
             &[[3., 4.], [13., 4.]],
@@ -2451,7 +2815,7 @@ fn selection_group<T: Copy + PartialEq>(
     current: T,
     options: &[(T, &str, f32)],
 ) -> Option<T> {
-    let plain = matches!(id, "auth" | "profile-source");
+    let plain = matches!(id, "auth" | "profile-source" | "server-source" | "remote");
     let size = if id == "profile-tabs" { 13.0 } else { 12.0 };
     let id = ui.id().with(id);
     let mut value = None;
@@ -2579,46 +2943,63 @@ fn segments(ui: &mut Ui, mode: &mut Mode, enabled: bool) {
     });
 }
 
-fn other_protocols_menu(ui: &mut Ui) -> Response {
-    let label = tr("Другие протоколы");
-    let button = egui::Button::new("")
-        .min_size(vec2(152.0, 46.0))
-        .corner_radius(10)
-        .fill(rail())
-        .stroke(Stroke::new(1.0_f32, border()));
-    let response = ui.add(button);
-    let popup = ui.make_persistent_id("other_protocols_popup");
-    if response.clicked() {
-        ui.memory_mut(|memory| memory.toggle_popup(popup));
+// A font glyph is not enough for flags, variation selectors and ZWJ sequences.
+fn emoji_svg(cluster: &str) -> Option<&'static [u8]> {
+    use std::{collections::HashMap, sync::OnceLock};
+    static MAP: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    if cluster.is_ascii() || cluster.ends_with('\u{fe0e}') {
+        return None;
     }
-    // Align the popup frame, not its padded content, with the button.
-    let mut anchor = response.clone();
-    anchor.rect = response.rect.translate(vec2(0.0, 4.0));
-    egui::popup::popup_below_widget(
-        ui,
-        popup,
-        &anchor,
-        egui::popup::PopupCloseBehavior::CloseOnClickOutside,
-        |ui| {
-            ui.label(RichText::new(tr("В разработке")).size(11.0).color(muted()));
-            ui.separator();
-            for protocol in ["AWG", "Vless", "WG"] {
-                ui.label(RichText::new(protocol).size(12.0).color(muted()));
-            }
-        },
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    ui.painter().text(
-        response.rect.left_center() + vec2(12.0, 0.0),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(12.0),
-        muted(),
-    );
-    paint_menu_arrow(ui, response.rect);
-    response
+    let map = MAP.get_or_init(|| include_str!("../assets/twemoji.tsv")
+        .lines().filter_map(|line| line.split_once('\t')).collect());
+    map.get(cluster).or_else(|| cluster.strip_suffix('\u{fe0f}').and_then(|s| map.get(s))).copied().map(str::as_bytes)
 }
 
+fn name_text(painter: &egui::Painter, mut pos: egui::Pos2, label: &str, size: f32, color: Color32) {
+    use unicode_segmentation::UnicodeSegmentation;
+    if !painter.clip_rect().expand(size).contains(pos) {
+        return;
+    }
+    let font = FontId::proportional(size);
+    let mut start = 0;
+    for (offset, cluster) in label.grapheme_indices(true) {
+        let Some(svg) = emoji_svg(cluster) else { continue };
+        if offset > start {
+            pos.x = painter.text(pos, Align2::LEFT_CENTER, &label[start..offset], font.clone(), color).right();
+        }
+        if pos.x >= painter.clip_rect().right() { return; }
+        let ctx = painter.ctx();
+        let key = egui::Id::new(("name-emoji", cluster));
+        let cached = ctx.data_mut(|d| d.get_temp::<egui::TextureHandle>(key));
+        let texture = cached.or_else(|| {
+            let image = Artwork::load(ctx, cluster, svg).ok()?.texture;
+            ctx.data_mut(|d| d.insert_temp(key, image.clone()));
+            Some(image)
+        });
+        if let Some(texture) = texture {
+            let side = size + 2.0;
+            let rect = Rect::from_min_size(pos - vec2(0., side * 0.5), vec2(side, side));
+            painter.image(texture.id(), rect, Rect::from_min_max(pos2(0.,0.),pos2(1.,1.)), Color32::WHITE);
+            pos.x += side + 1.;
+        }
+        start = offset + cluster.len();
+    }
+    if start < label.len() {
+        painter.text(pos, Align2::LEFT_CENTER, &label[start..], font, color);
+    }
+}
+
+fn name_tip(ui: &mut Ui, label: &str) {
+    let width = (label.chars().count() as f32 * 14.).clamp(60., 390.);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 20.), Sense::hover());
+    name_text(ui.painter(), rect.left_center(), label, 13., text_color());
+}
+
+fn latency_label(delay:Option<u128>)->String{
+    delay.map_or_else(||tr("Нет ответа").to_owned(),|v|format!("{v} {}",tr("мс")))
+}
+
+#[cfg(windows)]
 fn paint_menu_arrow(ui: &Ui, rect: Rect) {
     let arrow = rect.right_center() - vec2(12.0, 0.0);
     ui.painter().add(egui::Shape::line(
@@ -2687,30 +3068,43 @@ fn ru_exclusion_control(ui: &mut Ui, routing: &mut crate::profiles::Ipv4Routing)
 fn routing_fields(
     ui: &mut Ui,
     routing: &mut crate::profiles::Ipv4Routing,
+#[cfg(windows)]
     picker: &mut crate::running_apps::Picker,
     notices: &mut Vec<(String, bool)>,
+    awg: bool,
+    vless: bool,
 ) {
+#[cfg(windows)]
     if picker.is_open() && routing.by_application {
         picker.show(ui, &mut routing.applications, notices);
         return;
     }
+    #[cfg(target_os="macos")] let _=notices;
     surface(rail(), 11, 4).show(ui, |ui| {
         if let Some((split, apps)) = selection_group(
             ui,
             "routing",
             (routing.split, routing.by_application),
-            &[
+            if vless || (cfg!(target_os="macos") && !awg) { &[
+                ((false,false),"Весь IPv4-трафик",144.0),
+                ((true,false),"Список CIDR",114.0),
+            ] } else if awg { &[
+                ((false,false),"AllowedIPs",120.0),
+                ((true,false), "Список CIDR", 114.0),
+            ] } else { &[
                 ((false, false), "Весь IPv4-трафик", 144.0),
                 ((true, false), "Список CIDR", 114.0),
                 ((false, true), "По приложениям", 140.0),
-            ],
+            ] },
         ) {
             routing.split = split;
             routing.by_application = apps;
         }
     });
     ui.add_space(12.0);
+    if awg { ui.label(RichText::new(tr("Маршруты из AllowedIPs. Список CIDR может только сузить их.")).size(12.0).color(muted())); }
     if routing.by_application {
+        #[cfg(windows)] {
         ui.label(
             RichText::new(tr(
                 "Через туннель пойдёт TCP-трафик выбранных программ. UDP блокируется.",
@@ -2769,6 +3163,7 @@ fn routing_fields(
         if let Some(index) = remove {
             routing.applications.remove(index);
         }
+        }
     } else if routing.split {
         ui.add(
             egui::TextEdit::multiline(&mut routing.cidrs)
@@ -2781,7 +3176,7 @@ fn routing_fields(
                 .size(12.0)
                 .color(muted()),
         );
-    } else {
+    } else if !awg {
         let description = if routing.exclude_ru {
             "VPN обслуживает весь IPv4-трафик за пределами исключённых диапазонов."
         } else {
@@ -2857,7 +3252,7 @@ pub(crate) fn form_field(ui: &mut Ui, label: &str, edit: egui::TextEdit<'_>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test,windows))]
 mod tests {
     use super::*;
 
@@ -3032,6 +3427,21 @@ mod tests {
         assert!(desktop.client.draft == office);
         assert_eq!(desktop.last_profile_index(), Some(0));
         assert_eq!(desktop.client.active_profile.as_ref().unwrap().name, "Дом");
+        desktop.client.disconnecting.take().unwrap().join().unwrap().unwrap();
+        let local = crate::tunnel::Profile{server:"127.0.0.1".into(),..Default::default()};
+        // No poll, no SSH or VPN connection. Stop while the local resolution is pending.
+        desktop.client.tunnel=Some(Connection::Apps(crate::app_tunnel::AppTunnel::start(
+            &local,false,String::new(),vec![]).unwrap()));
+        assert!(desktop.profile_switch_on(Some(0)));
+        assert!(!desktop.profile_switch_on(Some(1)));
+        let frame=ctx.run(egui::RawInput::default(),|ctx|desktop.paint(ctx));
+        assert!(frame.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)
+            if t.galley.job.text.contains("Подключается профиль"))));
+        desktop.toggle_selected(Some(1));
+        assert_eq!(desktop.pending_switch,Some((1,None,true)));
+        assert!(desktop.client.tunnel.is_none() && desktop.client.disconnecting.is_some());
+        desktop.client.disconnecting.take().unwrap().join().unwrap().unwrap();
+        desktop.pending_switch=None;
         let mut duplicate = desktop.client.profiles.entries[0].clone();
         duplicate.adapter_id = Some(42);
         desktop.client.profiles.entries.push(duplicate);
@@ -3042,6 +3452,45 @@ mod tests {
         desktop.new_profile();
         assert_eq!(desktop.client.profiles.selected, Some(1));
         assert!(desktop.routing_dirty());
+    }
+
+    #[test]
+    fn renders_flag_and_infinity_as_images() {
+        let ctx = egui::Context::default();
+        let frame = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                name_text(ui.painter(), pos2(20.,40.), "🇩🇪 ♾️ Германия", 13., text_color());
+            });
+        });
+        let mut images=0;
+        let mut text=String::new();
+        for shape in frame.shapes {
+            match shape.shape {
+                egui::Shape::Mesh(_) => images+=1,
+                egui::Shape::Text(t) => text.push_str(&t.galley.job.text),
+                _ => {}
+            }
+        }
+        assert_eq!(images,2);
+        assert_eq!(text.trim(),"Германия");
+        assert!(emoji_svg("🇰🇿").is_some());
+        assert!(emoji_svg("👩‍💻").is_some());
+    }
+
+    #[test]
+    fn crown_matches_server_management() {
+        let mut p = crate::SavedProfile::default();
+        p.connection.user = "root".into();
+        for mode in [Mode::SystemVpn, Mode::Socks5] {
+            p.mode = mode;
+            assert!(manages_server(&p));
+        }
+        p.mode = Mode::Awg;
+        assert!(!manages_server(&p));
+        p.mode = Mode::Socks5;
+        p.connection.user = "stv_0123456789abcdef".into();
+        p.connection.host_key = Some("pinned key".into());
+        assert!(!manages_server(&p));
     }
 
     #[test]
@@ -3122,30 +3571,63 @@ mod tests {
     }
 
     #[test]
-    fn protocols_popup_matches_button_edges_after_opening() {
+    fn double_click_connects_selected_subscription_node() {
         let ctx = egui::Context::default();
-        for scale in [1.0, 1.25, 1.5] {
-            ctx.set_pixels_per_point(scale);
-            let mut button = Rect::NOTHING;
-            let mut popup = egui::Id::NULL;
-            for step in 0..3 {
-                let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.add_space(315.0);
-                            popup = ui.make_persistent_id("other_protocols_popup");
-                            if step == 0 {
-                                ui.memory_mut(|memory| memory.open_popup(popup));
-                            }
-                            button = other_protocols_menu(ui).rect;
-                        });
-                    });
-                });
+        let temp=tempfile::tempdir().unwrap();
+        let profile = crate::SavedProfile {
+            mode: Mode::Vless,
+            subscription:Some(crate::vless::Subscription{
+                source:vec![],selected:0,nodes:["node-one","node-two"].into_iter().map(|name|
+                    crate::vless::Node{name:name.into(),endpoint:format!("{name}.example.org:443")}).collect(),
+            }),
+            name: "Домашний сервер".into(),
+            connection: crate::tunnel::Profile {
+                server: "home.example.com".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let client = Client {
+            adapters: Default::default(),
+            directory: Ok(temp.path().to_owned()),
+            profiles: crate::Profiles {
+                entries: vec![profile.clone()],
+                selected: Some(0),
+            },
+            draft: profile,
+            local_port: "1080".into(),
+            password: String::new(),
+            tunnel: None,
+            active_profile: None,
+            disconnecting: None,
+            notices: Vec::new(),
+            confirming_delete: false,
+            editing: false,
+            keep_selection_on_insert: None,
+        };
+        let mut desktop = Desktop::new(&ctx, client).unwrap();
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 660.0))),
+            ..Default::default()
+        };
+        // A missing encrypted secret makes connect_profile open the editor,
+        // so the test exercises the real double-click path without touching Windows routes.
+        let _=ctx.run(input(),|ctx|desktop.paint(ctx));
+        let frame=ctx.run(input(),|ctx|desktop.paint(ctx));
+        let pos=frame.shapes.iter().find_map(|s|match &s.shape{
+            egui::Shape::Text(t) if t.galley.job.text=="node-two"=>Some(t.pos+t.galley.size()*0.5),
+            _=>None,
+        }).unwrap();
+        for click in 0..2 {
+            for pressed in [true,false] {
+                let mut event=input();
+                event.time=Some(1.0+click as f64*0.1+if pressed{0.0}else{0.04});
+                event.events.push(egui::Event::PointerMoved(pos));
+                event.events.push(egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()});
+                let _=ctx.run(event,|ctx|desktop.paint(ctx));
             }
-            let panel = ctx.memory(|memory| memory.area_rect(popup)).unwrap();
-            assert!((panel.left() - button.left()).abs() < 1.0, "{panel:?} {button:?}");
-            assert!((panel.right() - button.right()).abs() < 1.0, "{panel:?} {button:?}");
-            assert!((panel.top() - button.bottom() - 4.0).abs() < 1.0);
+            assert_eq!(desktop.client.draft.subscription.as_ref().unwrap().selected,1);
+            assert_eq!(desktop.client.editing,click==1);
         }
     }
 
@@ -3184,53 +3666,76 @@ mod tests {
             ..Default::default()
         };
         let desktop_frame = ctx.run(input(), |ctx| desktop.paint(ctx));
-        let toolbar_rects: Vec<_> = [214.0, 198.0, 152.0]
-            .into_iter()
-            .map(|width| {
-                desktop_frame
-                    .shapes
-                    .iter()
-                    .find_map(|shape| match &shape.shape {
-                        egui::Shape::Rect(rect)
-                            if rect.fill == rail() && (rect.rect.width() - width).abs() <= 2.0 =>
-                        {
-                            Some(rect.rect)
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| panic!("Missing toolbar control of width {width}"))
-            })
-            .collect();
-        for rect in &toolbar_rects[1..] {
-            assert!((rect.center().y - toolbar_rects[0].center().y).abs() <= 1.0, "{toolbar_rects:?}");
+        let has_label = |frame: &egui::FullOutput, label: &str| frame.shapes.iter().any(|shape|
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == label));
+        assert!(!has_label(&desktop_frame, "Другие протоколы"));
+        for label in ["Домашний сервер", "SSH (VPN)", "SOCKS5", "AWG", "Другое", "Маршрутизация"] {
+            assert!(has_label(&desktop_frame, label), "Missing {label}");
         }
-        let menu_label_center = desktop_frame
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.job.text == "Другие протоколы" => {
-                    Some(text.pos.y + text.galley.size().y * 0.5)
-                }
+        let temp = tempfile::tempdir().unwrap();
+        desktop.client.directory = Ok(temp.path().to_owned());
+        for mode in [Mode::Socks5, Mode::SystemVpn] {
+            desktop.client.set_mode(mode).unwrap();
+            assert_eq!(desktop.client.profiles.selected, Some(0));
+            let frame = ctx.run(input(), |ctx| desktop.paint(ctx));
+            let sidebar_y = |label: &str| frame.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.pos.x < 220.0 && t.galley.job.text == label => Some(t.pos.y),
                 _ => None,
-            })
-            .expect("Missing protocols menu label");
-        assert!((menu_label_center - toolbar_rects[2].center().y).abs() <= 1.0);
-        for label in [
-            "Домашний сервер",
-            "SSH (VPN)",
-            "Другие протоколы",
-            "AWG, Vless и WG в разработке",
-            "Маршрутизация",
-        ] {
-            assert!(
-                desktop_frame
-                    .shapes
-                    .iter()
-                    .any(|shape| matches!(&shape.shape,
-                egui::Shape::Text(text) if text.galley.job.text.contains(label))),
-                "Missing {label}"
-            );
+            }).unwrap();
+            let y = sidebar_y("Домашний сервер");
+            assert!(y > sidebar_y("SSH"));
+            assert!(y < sidebar_y("AWG"));
         }
+        let mut awg = desktop.client.draft.clone();
+        awg.mode = Mode::Awg;
+        awg.name = "fr".into();
+        desktop.client.profiles.entries.push(awg.clone());
+        for (label, ssh_visible, awg_visible) in [
+            ("AWG", true, true),
+            ("SSH", false, true),
+            ("SSH", true, true),
+            ("AWG", true, false),
+        ] {
+            let frame = ctx.run(input(), |ctx| desktop.paint(ctx));
+            let pos = frame.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.pos.x < 220.0 && t.galley.job.text == label =>
+                    Some(t.pos + t.galley.size() * 0.5),
+                _ => None,
+            }).unwrap();
+            for pressed in [true, false] {
+                let mut click = input();
+                click.events.push(egui::Event::PointerMoved(pos));
+                click.events.push(egui::Event::PointerButton {
+                    pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+                });
+                let _ = ctx.run(click, |ctx| desktop.paint(ctx));
+            }
+            let frame = ctx.run(input(), |ctx| desktop.paint(ctx));
+            assert_eq!(has_label(&frame, "fr"), awg_visible);
+            let ssh_in_sidebar = frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(t) if t.pos.x < 220.0 && t.galley.job.text == "Домашний сервер"));
+            assert_eq!(ssh_in_sidebar, ssh_visible);
+            assert_eq!(desktop.client.profiles.selected, Some(0));
+        }
+        desktop.client.profiles.selected = Some(1);
+        desktop.client.draft = awg;
+        for width in [700.0, 1000.0] {
+            let frame = ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 660.0))),
+                ..Default::default()
+            }, |ctx| desktop.paint(ctx));
+            assert!(has_label(&frame, "fr"));
+            for shape in frame.shapes {
+                if let egui::Shape::Text(text) = shape.shape {
+                    if matches!(text.galley.job.text.as_str(), "SSH (VPN)" | "SOCKS5") {
+                        panic!("SSH controls visible in AWG view");
+                    }
+                }
+            }
+        }
+        desktop.client.profiles.selected = Some(0);
+        desktop.client.draft = desktop.client.profiles.entries[0].clone();
+        desktop.client.profiles.entries.pop();
         let meshes = ctx.tessellate(desktop_frame.shapes, desktop_frame.pixels_per_point);
         for image in [&desktop.assets.mark] {
             assert!(

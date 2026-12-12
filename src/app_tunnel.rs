@@ -141,6 +141,10 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub(crate) fn start(server: Ipv4Addr, port: u16, paths: Vec<String>) -> Result<Self, String> {
+        Self::launch(configuration(server,port,paths))
+    }
+
+    pub(crate) fn launch(config: Value) -> Result<Self,String> {
         let executable = std::env::current_exe()
             .map_err(|error| error.to_string())?
             .with_file_name("sing-box.exe");
@@ -150,7 +154,7 @@ impl Engine {
         if !executable.is_file() {
             return Err("Для режима по приложениям установите сборку с sing-box.".into());
         }
-        let payload = serde_json::to_vec(&configuration(server, port, paths))
+        let payload = serde_json::to_vec(&config)
             .map_err(|error| error.to_string())?;
         let mut command = Command::new(&executable);
         command

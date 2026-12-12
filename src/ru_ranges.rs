@@ -1,10 +1,11 @@
+use crate::CommandExt;
 use crate::profiles::Ipv4Prefix;
 use crate::tunnel::system_program;
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::io::Write;
 use std::net::Ipv4Addr;
-use std::os::windows::process::CommandExt;
+
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};

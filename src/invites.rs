@@ -1,3 +1,4 @@
+use crate::CommandExt;
 use crate::profiles::{Authentication, Mode, SavedProfile};
 use crate::tunnel::{pin_host, ssh_command_policy, ssh_error, system_program, Profile};
 use crate::tunnel_job::TunnelJob;
@@ -14,7 +15,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     io::{Read, Write},
-    os::windows::process::CommandExt,
+
     path::Path,
     process::{Command, Stdio},
 };
@@ -184,6 +185,12 @@ fn generate(path: &Path) -> Result<String, String> {
     Ok(key)
 }
 
+#[cfg(target_os="macos")]
+fn write_bootstrap_key(path:&Path,key:&[u8])->std::io::Result<()>{
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(path)?.write_all(key)
+}
+#[cfg(windows)]
 fn write_bootstrap_key(path: &Path, key: &[u8]) -> std::io::Result<()> {
     use std::{
         io,
@@ -382,6 +389,23 @@ fn exchange<T: DeserializeOwned>(
         .map_err(|_| "Не удалось прочитать ответ SSH.")?
         .map_err(|error| error.to_string())?;
     serde_json::from_slice(&data).map_err(|_| "Сервер вернул неверный ответ приглашения.".into())
+}
+
+pub(crate) fn check_network(profile:&SavedProfile,secret:String,archive:&Path)->Result<Value,String>{
+    if profile.connection.user!="root" || !matches!(profile.mode,Mode::SystemVpn|Mode::Socks5) {
+        return Err("Root SSH profile required.".into())
+    }
+    let bytes=fs::read(archive).map_err(|e|e.to_string())?;
+    let payload=STANDARD.encode(bytes);
+    let command=r#"python3 -I -B -c 'import sys,io,base64,zipfile,tempfile,runpy
+assert sys.version_info>=(3,10)
+with tempfile.TemporaryDirectory() as d:
+    zipfile.ZipFile(io.BytesIO(base64.b64decode(sys.stdin.buffer.read()))).extractall(d)
+    sys.path.insert(0,d)
+    sys.argv=["rkn-check","--json","--no-self-info","--workers","8","--timeout","4"]
+    runpy.run_module("rkn_checker",run_name="__main__")'"#;
+    exchange(&profile.connection,profile.authentication==Authentication::Password,secret,
+        command,&payload,150,true).map_err(|_|"SSH: проверьте доступ и Python 3.10+ на сервере.".into())
 }
 
 pub fn issue(profile: SavedProfile, secret: String, name: String) -> Result<String, String> {
@@ -662,6 +686,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn openssh_accepts_bootstrap_key_in_temp_directory_with_inherited_access() {
         let directory = tempfile::tempdir().unwrap();
         let generated = directory.path().join("generated");
