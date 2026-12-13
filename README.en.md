@@ -52,6 +52,8 @@ The strategy test compares Discord API and YouTube HTTPS responses with control 
 
 **macOS support is experimental.** SSH Tunnel supports Apple Silicon Macs running macOS 13 or later. VLESS requires macOS 26 or later.
 
+Testing on an Apple Silicon Mac confirmed HTTPS access over AWG and VLESS and verified that ZapretMac resumed after disconnecting.
+
 The **22** menu bar icon shows the active profile and server. Expand a subscription to search its servers or switch to a recent connection. The client supports XHTTP and compatible JSON auto-selection groups. A **TCP** label means that the server port responded but the HTTPS check through the tunnel did not succeed.
 
 The [macOS client](macos/README.md) includes a system network service and stores the profile encryption key in Keychain. The package lacks a Developer ID Installer signature and Apple notarization.

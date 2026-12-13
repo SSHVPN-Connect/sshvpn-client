@@ -4,6 +4,8 @@
 
 ## Connections
 
+Testing on an Apple Silicon Mac confirmed HTTPS access over AWG and VLESS and verified that ZapretMac resumed after disconnecting.
+
 SSH Tunnel supports SSH VPN, local SOCKS5, single-peer IPv4 AmneziaWG profiles and VLESS. Each profile can route IPv4 traffic through the tunnel or limit it to selected networks. Per-app routing is available on Windows only.
 
 The **22** menu bar icon shows the active connection. The menu groups profiles by protocol, expands VLESS subscriptions and lists recently connected servers first. Closing the main window keeps the tunnel running.
