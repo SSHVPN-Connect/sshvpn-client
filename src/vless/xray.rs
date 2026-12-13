@@ -254,6 +254,7 @@ pub struct Bridge {
     child: Child,
     #[cfg(windows)]
     _job: crate::tunnel_job::TunnelJob,
+    #[cfg(windows)]
     pub request: Value,
     port: u16,
     password: String,
@@ -269,6 +270,22 @@ impl Bridge {
         !matches!(self.child.try_wait(), Ok(None))
     }
     pub fn start(secret: &str) -> Result<Self, String> {
+        Prepared::new(secret)?.launch()
+    }
+}
+
+// Pin the upstream addresses before macOS installs the tunnel DNS and routes.
+// Reserve the local port until the helper has paused conflicting network services.
+pub struct Prepared {
+    listener: TcpListener,
+    members: Vec<Value>,
+    password: String,
+    port: u16,
+    pub request: Value,
+}
+
+impl Prepared {
+    pub fn new(secret: &str) -> Result<Self, String> {
         let (_, mut members) = unpack(secret)?;
         let mut ips = vec![];
         let resolved = std::thread::scope(|scope| {
@@ -328,6 +345,43 @@ impl Bridge {
         let mut bytes = [0u8; 24];
         getrandom::fill(&mut bytes).map_err(|_| BAD)?;
         let password = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let request = json!({"port":port,"password":password,"targets":ips});
+        Ok(Self {
+            listener,
+            members,
+            password,
+            port,
+            request,
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn connect(mut self, stop: &std::sync::atomic::AtomicBool) -> Result<Bridge, String> {
+        if self.members.len() > 1 {
+            // leastLoad has no observations at startup and uses vpn-0. Keep all
+            // members for subsequent failover, but seed that slot with a live one.
+            let chosen = initial_member(&self.members, stop, |m| {
+                let (_, single) = entry("probe", vec![m.clone()])?;
+                https(&single, "https://cp.cloudflare.com/generate_204", "3")
+            });
+            if let Some(i) = chosen {
+                self.members.swap(0, i);
+            }
+        }
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("Подключение отменено.".into());
+        }
+        self.launch()
+    }
+
+    fn launch(self) -> Result<Bridge, String> {
+        let Self {
+            listener,
+            members,
+            password,
+            port,
+            ..
+        } = self;
         let cfg = configuration(members, port, &password);
         let exe = std::env::current_exe()
             .map_err(|_| BAD)?
@@ -353,11 +407,12 @@ impl Bridge {
         #[cfg(target_os = "macos")]
         let child = command.spawn();
         let child = child.map_err(|_| "Не удалось запустить Xray.")?;
-        let mut b = Self {
+        let mut b = Bridge {
             child,
             #[cfg(windows)]
             _job: job,
-            request: json!({"port":port,"password":password,"targets":ips}),
+            #[cfg(windows)]
+            request: self.request,
             port,
             password,
         };
@@ -382,6 +437,42 @@ impl Bridge {
         Err("Xray не смог запустить профиль VLESS.".into())
     }
 }
+#[cfg(target_os = "macos")]
+fn initial_member(
+    members: &[Value],
+    stop: &std::sync::atomic::AtomicBool,
+    check: impl Fn(&Value) -> Option<u128> + Sync,
+) -> Option<usize> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let winner = AtomicUsize::new(usize::MAX);
+    let start = Instant::now();
+    std::thread::scope(|scope| {
+        for _ in 0..members.len().min(4) {
+            scope.spawn(|| {
+                while !stop.load(Ordering::Acquire)
+                    && winner.load(Ordering::Acquire) == usize::MAX
+                    && start.elapsed() < Duration::from_secs(10)
+                {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(member) = members.get(i) else { break };
+                    if check(member).is_some() {
+                        let _ = winner.compare_exchange(
+                            usize::MAX,
+                            i,
+                            Ordering::AcqRel,
+                            Ordering::Acquire,
+                        );
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    let index = winner.load(Ordering::Acquire);
+    (index < members.len()).then_some(index)
+}
+
 fn https(link: &str, target: &str, timeout: &str) -> Option<u128> {
     let mut b = Bridge::start(link).ok()?;
     #[cfg(windows)]
@@ -532,6 +623,19 @@ mod tests {
             Some(Https(240))
         );
         assert_eq!([Tcp(40), Tcp(10)].into_iter().min(), Some(Tcp(10)));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn auto_group_skips_dead_members_and_respects_stop() {
+        use std::sync::atomic::AtomicBool;
+        let members: Vec<_> = (0..8).map(|i| sample(&format!("node-{i}"))).collect();
+        let stop = AtomicBool::new(false);
+        let chosen = initial_member(&members, &stop, |m| (m["tag"] == "node-6").then_some(819));
+        assert_eq!(chosen, Some(6));
+        assert_eq!(initial_member(&members, &stop, |_| None), None);
+        let cancelled = AtomicBool::new(true);
+        assert_eq!(initial_member(&members, &cancelled, |_| panic!()), None);
     }
 
     fn sample(tag: &str) -> Value {

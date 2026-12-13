@@ -323,11 +323,11 @@ impl Session {
         let split = routing.routes()?;
         Ok(Self::open(move |stop, ready| {
             let routes = prefixes(split, routing.exclude_ru.then_some(dir), &stop)?;
-            let mut bridge = None;
+            let mut prepared = None;
             let request = if vless && config.starts_with('{') {
-                let b = crate::vless::xray::Bridge::start(&config)?;
+                let b = crate::vless::xray::Prepared::new(&config)?;
                 let req = json!({"mode":"vless","bridge":b.request,"routes":routes,"split":routing.split});
-                bridge = Some(b);
+                prepared = Some(b);
                 req
             } else if vless {
                 let cfg = crate::vless::configuration(&config, &routes, routing.split)?;
@@ -336,6 +336,13 @@ impl Session {
                 json!({"mode":"awg","config":config,"routes":routes,"split":routing.split})
             };
             let mut stream = authorize(request, &stop)?;
+            let mut bridge = match prepared.map(|b| b.connect(&stop)).transpose() {
+                Ok(b) => b,
+                Err(error) => {
+                    disconnect(&mut stream)?;
+                    return if stop.load(Ordering::Acquire) { Ok(()) } else { Err(error) };
+                }
+            };
             ready.store(true, Ordering::Release);
             while !stop.load(Ordering::Acquire) {
                 if bridge.as_mut().is_some_and(|b| b.stopped()) {

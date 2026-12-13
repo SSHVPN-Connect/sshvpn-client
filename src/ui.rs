@@ -2273,10 +2273,7 @@ impl Desktop {
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         #[cfg(target_os="macos")]
-        {
-            let _=frame;
-            self.sync_quick_menu(ctx);
-        }
+        let _=frame;
         #[cfg(windows)] {
         if !self.tray_initialized {
             self.tray_initialized = true;
@@ -2353,6 +2350,10 @@ impl eframe::App for Desktop {
                 }
             }
         }
+        // Publish the final state in the same frame that joins the disconnect worker.
+        // A hidden window may not receive another frame until the next user action.
+        #[cfg(target_os="macos")]
+        self.sync_quick_menu(ctx);
         if self.closing && self.client.disconnecting.is_none() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;

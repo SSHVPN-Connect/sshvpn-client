@@ -38,16 +38,53 @@ static NSImage *mark(BOOL connected) {
     return image;
 }
 
-@interface SSHNodeButton : NSButton
-@property NSInteger node;
+// Do not activate SSH Tunnel or bring its main window into a browser's Space.
+@interface SSHMenuPanel : NSPanel
 @end
-@implementation SSHNodeButton
-- (NSView *)hitTest:(NSPoint)point {
-    return [super hitTest:point] ? self : nil;
+@implementation SSHMenuPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+static NSColor *rgb(unsigned color) {
+    return [NSColor colorWithSRGBRed:(color>>16)/255.0 green:((color>>8)&255)/255.0 blue:(color&255)/255.0 alpha:1];
+}
+@interface SSHMenuBackground : SSHList
+@end
+@implementation SSHMenuBackground
+- (void)drawRect:(NSRect)dirty {
+    NSBezierPath *path=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,.5,.5) xRadius:19 yRadius:19];
+    [[[NSGradient alloc] initWithStartingColor:rgb(0x36383f) endingColor:rgb(0x243542)] drawInBezierPath:path angle:75];
+    [[NSColor colorWithWhite:1 alpha:.22] setStroke];
+    [path stroke];
 }
 @end
 
-@interface SSHQuickMenu : NSObject <NSPopoverDelegate, NSSearchFieldDelegate>
+@interface SSHMenuButton : NSButton
+@end
+@implementation SSHMenuButton
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (NSView *)hitTest:(NSPoint)point {return [super hitTest:point] ? self : nil;}
+@end
+
+@interface SSHPower : SSHMenuButton
+@end
+@implementation SSHPower
+- (void)drawRect:(NSRect)dirty {
+    [(self.state==NSControlStateValueOn ? rgb(0x32b962) : rgb(0x686a72)) setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:12.5 yRadius:12.5] fill];
+    [(self.enabled ? NSColor.whiteColor : rgb(0xc8cdd3)) setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(self.state?22:2,2,21,21)] fill];
+}
+@end
+
+@interface SSHNodeButton : SSHMenuButton
+@property NSInteger node;
+@end
+@implementation SSHNodeButton
+@end
+
+@interface SSHQuickMenu : NSObject <NSSearchFieldDelegate>
 @property(strong) id localMonitor, globalMonitor;
 @property(strong) NSNumber *expanded;
 @property NSInteger pendingNode;
@@ -57,12 +94,15 @@ static NSImage *mark(BOOL connected) {
 @property CGFloat fullHeight;
 @property BOOL choseExpansion;
 @property(strong) NSStatusItem *item;
-@property(strong) NSPopover *popup;
+@property(strong) SSHMenuPanel *popup;
+@property(strong) NSScreen *anchorScreen;
+@property NSPoint anchor;
 @property(strong) NSImage *onIcon, *offIcon;
 @property(copy) NSDictionary *model;
 @property(copy) NSString *filter;
 @property NSInteger pending;
 @property(weak) NSWindow *main;
+@property BOOL trayOnly;
 @end
 
 @implementation SSHQuickMenu
@@ -72,50 +112,80 @@ static NSImage *mark(BOOL connected) {
         _item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
         _item.button.target=self;
         _item.button.action=@selector(toggle:);
+        [_item.button sendActionOn:NSEventMaskLeftMouseDown];
         [_item.button setAccessibilityLabel:@"SSH Tunnel"];
-        _popup=[NSPopover new];
-        _popup.behavior=NSPopoverBehaviorTransient;
-        _popup.delegate=self;
-        _popup.animates=NO;
-        _popup.contentViewController=[NSViewController new];
+        _popup=[[SSHMenuPanel alloc] initWithContentRect:NSMakeRect(0,0,354,200)
+            styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        _popup.releasedWhenClosed=NO;
+        _popup.hidesOnDeactivate=NO;
+        _popup.becomesKeyOnlyIfNeeded=YES;
+        _popup.opaque=NO;
+        _popup.hasShadow=YES;
+        _popup.backgroundColor=NSColor.clearColor;
+        _popup.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        _popup.level=NSStatusWindowLevel;
+        _popup.collectionBehavior=NSWindowCollectionBehaviorTransient |
+            NSWindowCollectionBehaviorIgnoresCycle | NSWindowCollectionBehaviorCanJoinAllSpaces |
+            NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorCanJoinAllApplications;
         _onIcon=mark(YES);
         _offIcon=mark(NO);
     }
     return self;
 }
 - (void)toggle:(id)sender {
-    if (_popup.shown) { [_popup close]; return; }
-    _choseExpansion=NO;
-    _expanded=nil;
+    if (_popup.visible) { [self dismiss]; return; }
+    // Snapshot the anchor while the menu bar is visible. The button window
+    // can move offscreen as soon as the pointer returns to the video.
+    NSStatusBarButton *button=_item.button;
+    NSRect rect=[button.window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
+    NSPoint mouse=NSEvent.mouseLocation;
+    _anchorScreen=button.window.screen ?: NSScreen.mainScreen;
+    if(NSApp.currentEvent.window==button.window){
+        for(NSScreen *screen in NSScreen.screens) if(NSPointInRect(mouse,screen.frame)){_anchorScreen=screen;break;}
+    }
+    NSRect screen=_anchorScreen.frame;
+    CGFloat bar=MAX(_anchorScreen.safeAreaInsets.top,NSStatusBar.systemStatusBar.thickness);
+    CGFloat top=NSMaxY(screen)-bar;
+    CGFloat x=NSMidX(rect);
+    if(!NSIntersectsRect(rect,screen)) x=mouse.x;
+    else if(fabs(NSMinY(rect)-top)<12) top=MIN(top,NSMinY(rect));
+    _anchor=NSMakePoint(round(x),round(top)-5);
+    _choseExpansion=NO; _expanded=nil;
     [self rebuild];
-    [_popup showRelativeToRect:_item.button.bounds ofView:_item.button preferredEdge:NSRectEdgeMinY];
+    [_popup orderFrontRegardless];
+    [self startMonitoring];
 }
-- (void)lostFocus:(NSNotification *)note { [_popup close]; }
-- (void)popoverDidShow:(NSNotification *)note {
+- (void)lostFocus:(NSNotification *)note { [self dismiss]; }
+- (void)startMonitoring {
+    if(_localMonitor)return;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(lostFocus:) name:NSApplicationDidResignActiveNotification object:NSApp];
     __weak SSHQuickMenu *weakSelf=self;
     NSEventMask clicks=NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown|NSEventMaskOtherMouseDown;
     _globalMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:clicks handler:^(NSEvent *event){
-        [weakSelf.popup close];
+        [weakSelf dismiss];
     }];
     _localMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:clicks|NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event){
         SSHQuickMenu *m=weakSelf;
         if(event.type==NSEventTypeKeyDown){
-            if(event.keyCode==53){ [m.popup close]; return nil; }
-        } else if(event.window!=m.popup.contentViewController.view.window && event.window!=m.item.button.window){
-            [m.popup close];
+            if(event.keyCode==53){ [m dismiss]; return nil; }
+        } else if(event.window!=m.popup && event.window!=m.item.button.window){
+            [m dismiss];
         }
         return event;
     }];
     // Let AppKit manage key status. Never activate the main window over a full-screen Space.
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(lostFocus:) name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
-    for (NSNotificationName name in @[NSWindowWillEnterFullScreenNotification,NSWindowWillExitFullScreenNotification,NSApplicationDidHideNotification]) {
+    for (NSNotificationName name in @[NSWindowWillEnterFullScreenNotification,NSWindowWillExitFullScreenNotification,NSApplicationDidChangeScreenParametersNotification,NSApplicationDidHideNotification]) {
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(lostFocus:) name:name object:nil];
     }
 }
-- (void)popoverDidClose:(NSNotification *)note {
+- (void)dismiss {
+    [_popup orderOut:nil];
+    _anchorScreen=nil;
+    _expanded=nil;
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
-    for (NSNotificationName name in @[NSWindowWillEnterFullScreenNotification,NSWindowWillExitFullScreenNotification,NSApplicationDidHideNotification,NSApplicationDidResignActiveNotification]) [NSNotificationCenter.defaultCenter removeObserver:self name:name object:nil];
+    for (NSNotificationName name in @[NSWindowWillEnterFullScreenNotification,NSWindowWillExitFullScreenNotification,NSApplicationDidChangeScreenParametersNotification,NSApplicationDidHideNotification,NSApplicationDidResignActiveNotification]) [NSNotificationCenter.defaultCenter removeObserver:self name:name object:nil];
     if(_localMonitor) [NSEvent removeMonitor:_localMonitor];
     if(_globalMonitor) [NSEvent removeMonitor:_globalMonitor];
     _localMonitor=nil; _globalMonitor=nil;
@@ -154,8 +224,28 @@ static NSImage *mark(BOOL connected) {
     [doc setFrameSize:NSMakeSize(doc.frame.size.width,_fullHeight-delta)];
     [_search scrollRectToVisible:_search.bounds];
 }
+- (void)hideToTray {
+    [self dismiss];
+    if (!_main) {
+        for (NSWindow *window in NSApp.windows) {
+            if (![window isKindOfClass:NSPanel.class] && (window.styleMask & NSWindowStyleMaskTitled)) {
+                _main=window;
+                break;
+            }
+        }
+    }
+    if (!_main) return;
+    // Hiding NSApp would restore all its windows when the panel is shown.
+    _trayOnly=YES;
+    [_main orderOut:nil];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+}
 - (void)open:(id)sender {
-    [_popup close];
+    [self dismiss];
+    if (_trayOnly) {
+        _trayOnly=NO;
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    }
     [NSApp unhide:nil];
     [NSApp activateIgnoringOtherApps:YES];
     if (_main.miniaturized) [_main deminiaturize:nil];
@@ -165,7 +255,8 @@ static NSImage *mark(BOOL connected) {
     if (_pending) return;
     _pending=sender.tag;
     _pendingNode=[sender isKindOfClass:SSHNodeButton.class]?((SSHNodeButton *)sender).node:-1;
-    [_popup close];
+    // Keep connection progress visible for the switch, profiles and subscription nodes.
+    if (_pending == -2) [self dismiss]; // Quit
     ssh_menu_wake();
 }
 - (void)selectFilter:(NSSegmentedControl *)sender {
@@ -195,20 +286,22 @@ static NSImage *mark(BOOL connected) {
     _fullHeight=MAX(1,count)*46+(nodes.count?36+34*nodes.count:0);
     CGFloat listHeight=MIN(366,_fullHeight),height=184+listHeight;
     CGFloat anchor=0;
-    SSHList *v=[[SSHList alloc] initWithFrame:NSMakeRect(0,0,width,height)];
+    SSHList *v=[[SSHMenuBackground alloc] initWithFrame:NSMakeRect(0,0,width,height)];
     NSImageView *logo=[NSImageView imageViewWithImage:ready?_onIcon:_offIcon];
     logo.frame=NSMakeRect(15,17,26,26);
     logo.imageScaling=NSImageScaleProportionallyUpOrDown;
     [v addSubview:logo];
     NSTextField *title=[NSTextField labelWithString:@"SSH Tunnel"];
-    title.font=[NSFont boldSystemFontOfSize:15]; title.frame=NSMakeRect(50,9,230,21);
+    title.textColor=rgb(0xf5f6fa); title.font=[NSFont boldSystemFontOfSize:16]; title.frame=NSMakeRect(50,9,230,21);
     [v addSubview:title];
     NSTextField *status=[NSTextField labelWithString:_model[@"status"]];
-    status.font=[NSFont systemFontOfSize:12]; status.textColor=NSColor.secondaryLabelColor;
+    status.font=[NSFont systemFontOfSize:12]; status.textColor=rgb(0xbcc3cc);
     status.lineBreakMode=NSLineBreakByTruncatingTail; status.frame=NSMakeRect(50,31,226,18);
     status.toolTip=status.stringValue;
     [v addSubview:status];
-    NSSwitch *power=[[NSSwitch alloc] initWithFrame:NSMakeRect(width-60,18,44,26)];
+    SSHPower *power=[[SSHPower alloc] initWithFrame:NSMakeRect(width-61,17,45,25)];
+    power.title=@""; power.bordered=NO;
+    [power setButtonType:NSButtonTypeSwitch];
     power.state=[_model[@"running"] boolValue]?NSControlStateValueOn:NSControlStateValueOff;
     power.target=self; power.action=@selector(send:); power.tag=-1;
     power.enabled=!busy && (rows.count || power.state);
@@ -229,19 +322,31 @@ static NSImage *mark(BOOL connected) {
         BOOL active=[row[@"active"] boolValue];
         BOOL group=[row[@"nodes"] count]>0;
         BOOL expanded=group && [row[@"index"] isEqual:_expanded];
-        NSButton *btn=[NSButton buttonWithTitle:@"" target:self action:@selector(send:)];
+        SSHMenuButton *btn=[[SSHMenuButton alloc] init];
+        btn.title=@""; btn.target=self; btn.action=@selector(send:);
         btn.bordered=NO; btn.alignment=NSTextAlignmentLeft; btn.tag=[row[@"index"] integerValue]+1;
         btn.frame=NSMakeRect(0,y,width-16,44); btn.enabled=group || !busy; if(group)btn.action=@selector(expand:);
         btn.wantsLayer=YES; btn.layer.cornerRadius=9;
-        if(active && !expanded) btn.layer.backgroundColor=[NSColor.systemGreenColor colorWithAlphaComponent:.13].CGColor;
+        if(active && !expanded) btn.layer.backgroundColor=rgb(0x30534e).CGColor;
         NSString *name=row[@"name"];
-        NSMutableAttributedString *text=[[NSMutableAttributedString alloc] initWithString:[@"  " stringByAppendingString:name] attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:14 weight:NSFontWeightMedium],NSForegroundColorAttributeName:NSColor.labelColor}];
-        [text appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n  " stringByAppendingString:row[@"detail"]] attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12],NSForegroundColorAttributeName:NSColor.secondaryLabelColor}]];
-        btn.attributedTitle=text; btn.toolTip=name;
-        btn.image=[NSImage imageWithSystemSymbolName:expanded?@"chevron.down":active?@"checkmark":@"chevron.right" accessibilityDescription:active?(en?@"Connected":@"Подключено"):nil];
-        btn.imagePosition=NSImageRight;
-        btn.contentTintColor=active?NSColor.labelColor:NSColor.secondaryLabelColor;
-        btn.cell.lineBreakMode=NSLineBreakByTruncatingTail;
+        btn.toolTip=name;
+        [btn setAccessibilityLabel:[NSString stringWithFormat:@"%@, %@",name,row[@"detail"]]];
+        NSTextField *primary=[NSTextField labelWithString:name];
+        primary.frame=NSMakeRect(8,4,282,18);
+        primary.font=[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
+        primary.textColor=rgb(0xf5f6fa);
+        primary.lineBreakMode=NSLineBreakByTruncatingTail;
+        [btn addSubview:primary];
+        NSTextField *detail=[NSTextField labelWithString:row[@"detail"]];
+        detail.frame=NSMakeRect(8,23,282,16);
+        detail.font=[NSFont systemFontOfSize:12];
+        detail.textColor=active && !expanded?rgb(0xa7e8c9):rgb(0xbcc3cc);
+        detail.lineBreakMode=NSLineBreakByTruncatingTail;
+        [btn addSubview:detail];
+        NSImageView *hint=[NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:expanded?@"chevron.down":active?@"checkmark":@"chevron.right" accessibilityDescription:active?(en?@"Connected":@"Подключено"):nil]];
+        hint.frame=NSMakeRect(NSWidth(btn.frame)-32,13,18,18);
+        hint.contentTintColor=active?rgb(0xc4ffde):rgb(0xbcc3cc);
+        [btn addSubview:hint];
         [doc addSubview:btn]; y+=46;
         if(!expanded) continue;
         anchor=y-46;
@@ -259,14 +364,14 @@ static NSImage *mark(BOOL connected) {
             b.node=[node[@"index"] integerValue]; b.enabled=!busy;
             b.title=@""; b.bordered=NO; b.toolTip=node[@"name"];
             b.wantsLayer=YES; b.layer.cornerRadius=8;
-            if(connected)b.layer.backgroundColor=[NSColor.systemGreenColor colorWithAlphaComponent:.18].CGColor;
+            if(connected)b.layer.backgroundColor=rgb(0x30534e).CGColor;
             NSTextField *label=[NSTextField labelWithString:node[@"name"]];
             label.lineBreakMode=NSLineBreakByTruncatingTail;
             label.frame=NSMakeRect(8,7,190,19); [b addSubview:label];
             NSTextField *ping=[NSTextField labelWithString:[node[@"ping"] stringByAppendingString:connected?@"  ✓":@""]];
             ping.frame=NSMakeRect(199,7,99,18);ping.font=[NSFont systemFontOfSize:12];
             ping.alignment=NSTextAlignmentRight;
-            ping.textColor=connected && ![node[@"ping"] hasPrefix:@"TCP "]?NSColor.systemGreenColor:NSColor.secondaryLabelColor;
+            ping.textColor=connected && ![node[@"ping"] hasPrefix:@"TCP "]?rgb(0xa7e8c9):rgb(0xbcc3cc);
             [b addSubview:ping]; [b setAccessibilityLabel:node[@"name"]];
             [b setAccessibilityValue:ping.stringValue];
             [doc addSubview:b];y+=34;
@@ -282,10 +387,14 @@ static NSImage *mark(BOOL connected) {
         NSString *label=i?(en?@"Quit SSH Tunnel":@"Завершить SSH Tunnel"):(en?@"Open SSH Tunnel":@"Открыть SSH Tunnel");
         NSButton *b=[NSButton buttonWithTitle:label target:self action:i?@selector(send:):@selector(open:)];
         b.bordered=NO; b.alignment=NSTextAlignmentLeft; b.frame=NSMakeRect(16,height-76+33*i,width-32,32);
+        b.attributedTitle=[[NSAttributedString alloc] initWithString:label attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:13],NSForegroundColorAttributeName:rgb(0xc3cad2)}];
         b.tag=-2; [v addSubview:b];
     }
-    _popup.contentViewController.view=v;
-    _popup.contentSize=v.frame.size;
+    NSRect screen=_anchorScreen.frame;
+    CGFloat x=MAX(NSMinX(screen)+8,MIN(_anchor.x-width/2,NSMaxX(screen)-width-8));
+    [_popup setFrame:NSMakeRect(round(x),MAX(NSMinY(screen)+6,_anchor.y-height),width,height) display:NO];
+    _popup.contentView=v;
+    [_popup invalidateShadow];
     if(nodes.count) {
         if(query.length)[self controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:_search]];
         [doc scrollPoint:NSMakePoint(0,query?offset:MAX(0,anchor-listHeight+150))];
@@ -298,7 +407,7 @@ static SSHQuickMenu *menu;
 int ssh_menu_sync(const unsigned char *data, size_t length, int *node) {
     if (![NSThread isMainThread]) return 0;
     if (!menu) menu=[SSHQuickMenu new];
-    if (!menu.main) menu.main=NSApp.mainWindow ?: NSApp.keyWindow;
+    if (!menu.main && NSApp.keyWindow!=menu.popup) menu.main=NSApp.mainWindow ?: NSApp.keyWindow;
     *node=(int)menu.pendingNode; menu.pendingNode=-1;
     NSInteger action=menu.pending; menu.pending=0;
     if(length) {
@@ -319,12 +428,12 @@ int ssh_menu_sync(const unsigned char *data, size_t length, int *node) {
         NSImage *icon=[model[@"ready"] boolValue]?menu.onIcon:menu.offIcon;
         if(menu.item.button.image!=icon)menu.item.button.image=icon;
         menu.item.button.toolTip=[@"SSH Tunnel · " stringByAppendingString:model[@"status"]];
-        if(menu.popup.shown) [menu rebuild];
+        if(menu.popup.visible) [menu rebuild];
     }
     return (int)action;
 }
-void ssh_menu_hide(void) { [NSApp hide:nil]; }
+void ssh_menu_hide(void) { [menu hideToTray]; }
 void ssh_menu_reveal_error(void) {
-    if (NSApp.hidden || menu.main.miniaturized) [menu open:nil];
+    if (!menu.trayOnly && (NSApp.hidden || menu.main.miniaturized)) [menu open:nil];
 }
 void ssh_menu_open(void) { [menu open:nil]; }

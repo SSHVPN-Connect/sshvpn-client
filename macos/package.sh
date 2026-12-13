@@ -34,6 +34,8 @@ pkgbuild --root "$stage/library" --install-location /Library --identifier "$labe
 pkgbuild --scripts macos/installer/scripts --root "$stage/root" --component-plist macos/installer/components.plist \
   --install-location /Applications --identifier com.sshvpn-connect.ssh-tunnel.pkg \
   --version "$version" --ownership recommended "$stage/client.pkg"
+pkgbuild --nopayload --scripts macos/installer/launch-scripts \
+  --identifier com.sshvpn-connect.ssh-tunnel.launch --version "$version" "$stage/launch.pkg"
 productbuild --distribution "$stage/distribution.xml" --resources "$stage/resources" \
   --package-path "$stage" "$stage/update.pkg"
 pkgutil --expand-full "$stage/update.pkg" "$stage/check"

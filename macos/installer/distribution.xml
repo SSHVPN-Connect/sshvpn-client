@@ -8,22 +8,23 @@
     <conclusion file="finish.html"/>
     <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
     <volume-check><allowed-os-versions><os-version min="13.0"/></allowed-os-versions></volume-check>
-    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <options customize="always" require-scripts="false" hostArchitectures="arm64"/>
     <choices-outline>
-        <line choice="default">
-            <line choice="network"/>
-            <line choice="com.sshvpn-connect.ssh-tunnel.pkg"/>
-        </line>
+        <line choice="network"/>
+        <line choice="com.sshvpn-connect.ssh-tunnel.pkg"/>
+        <line choice="launch"/>
     </choices-outline>
-    <choice id="default"/>
-    <choice id="network" visible="false">
+    <choice id="network" visible="false" enabled="false" selected="true">
         <pkg-ref id="com.sshvpn-connect.network.pkg"/>
     </choice>
-    <pkg-ref id="com.sshvpn-connect.network.pkg" version="@VERSION@" onConclusion="none">network.pkg</pkg-ref>
-    <choice id="com.sshvpn-connect.ssh-tunnel.pkg" visible="false">
-        <pkg-ref id="com.sshvpn-connect.ssh-tunnel.pkg">
-        <must-close><app id="com.sshvpn-connect.ssh-tunnel"/></must-close>
-    </pkg-ref>
+    <choice id="com.sshvpn-connect.ssh-tunnel.pkg" title="SSH Tunnel" enabled="false" selected="true">
+        <pkg-ref id="com.sshvpn-connect.ssh-tunnel.pkg"/>
     </choice>
+    <choice id="launch" title="Запустить SSH Tunnel после установки" start_selected="true"
+            description="Открыть приложение один раз, когда установка завершится.">
+        <pkg-ref id="com.sshvpn-connect.ssh-tunnel.launch"/>
+    </choice>
+    <pkg-ref id="com.sshvpn-connect.network.pkg" version="@VERSION@" onConclusion="none">network.pkg</pkg-ref>
     <pkg-ref id="com.sshvpn-connect.ssh-tunnel.pkg" version="@VERSION@" onConclusion="none">client.pkg</pkg-ref>
+    <pkg-ref id="com.sshvpn-connect.ssh-tunnel.launch" version="@VERSION@" onConclusion="none">launch.pkg</pkg-ref>
 </installer-gui-script>

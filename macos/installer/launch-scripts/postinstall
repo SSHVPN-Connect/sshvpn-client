@@ -1,0 +1,11 @@
+#!/bin/sh
+# Only start on the boot volume, in a real graphical user's session.
+[ "${3:-}" = "/" ] || exit 0
+app='/Applications/SSH Tunnel.app'
+uid=$(/usr/bin/stat -f '%u' /dev/console) || exit 0
+case "$uid" in ''|*[!0-9]*|0) exit 0 ;; esac
+[ "$uid" -ge 501 ] || exit 0
+[ -x "$app/Contents/MacOS/ssh-tunnel" ] || exit 0
+/bin/launchctl asuser "$uid" /usr/bin/sudo -n -H -u "#$uid" /usr/bin/open "$app" ||
+    echo "SSH Tunnel installed. Open it from Applications." >&2
+exit 0
