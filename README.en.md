@@ -4,9 +4,9 @@
 
 [Русский](README.md) · **English**
 
-SSH Tunnel is a Windows x64 client for connecting to your own SSH server, importing an AmneziaWG configuration, or choosing a node from a VLESS subscription. Each profile has its own routing settings. The interface is available in English and Russian.
+SSH Tunnel is a client for Windows x64 and Apple Silicon Macs (experimental) for connecting to your own SSH server, importing an AmneziaWG configuration, or choosing a node from a VLESS subscription. Each profile has its own routing settings. The interface is available in English and Russian.
 
-[Download for Windows x64](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest/download/ssh-tunnel-setup-x64.exe) · [Release notes](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest)
+[Download for Windows x64](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest/download/ssh-tunnel-setup-x64.exe) · [macOS for Apple Silicon (experimental)](https://github.com/SSHVPN-Connect/sshvpn-client/releases/download/v5.1.2/ssh-tunnel-macos-arm64.pkg) · [Release notes](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest)
 
 ## Choose a connection
 
@@ -17,11 +17,7 @@ SSH Tunnel is a Windows x64 client for connecting to your own SSH server, import
 | AmneziaWG (AWG) | Connect using an existing configuration | A `.conf` file, configuration text, or a `vpn://` link containing a single ready-to-use AWG configuration |
 | VLESS | Connect to one node or switch between nodes in a subscription | A `vless://` link or an HTTPS subscription URL containing VLESS nodes |
 
-## Connect for the first time
-
-1. Install [SSH Tunnel](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest/download/ssh-tunnel-setup-x64.exe). The installer requests administrator approval for the network service and driver. SSH and SOCKS5 require the Windows **OpenSSH Client** feature.
-2. Create a profile. Enter your SSH credentials, paste an invitation, or import a configuration for your protocol. You need your own server access to connect.
-3. Save the profile and click **Connect**. For SOCKS5, set the proxy address in your application to `127.0.0.1` and use the port from your profile. The default is `1080`.
+## Profiles
 
 You can expand several profile groups in the sidebar. A crown marks profiles that can manage a server. Browsing another profile keeps your current connection active. Connecting to a new profile disconnects the previous one and displays a notification.
 
@@ -54,4 +50,8 @@ The strategy test compares Discord API and YouTube HTTPS responses with control 
 
 ## macOS
 
-The repository includes an [experimental Apple Silicon port](macos/README.md). It has not been tested on a physical Mac. The 5.1.2 release ships only the Windows x64 installer.
+**macOS support is experimental.** SSH Tunnel supports Apple Silicon Macs running macOS 13 or later. VLESS requires macOS 26 or later.
+
+The **22** menu bar icon shows the active profile and server. Expand a subscription to search its servers or switch to a recent connection. The client supports XHTTP and compatible JSON auto-selection groups. A **TCP** label means that the server port responded but the HTTPS check through the tunnel did not succeed.
+
+The [macOS client](macos/README.md) includes a system network service and stores the profile encryption key in Keychain. The package lacks a Developer ID Installer signature and Apple notarization.

@@ -2,7 +2,6 @@ use serde::Deserialize;
 use std::{
     env,
     io::{self, Read, Write},
-    os::windows::process::CommandExt,
     path::PathBuf,
     process::{Command, Stdio},
     sync::{Arc, Mutex},
@@ -10,10 +9,18 @@ use std::{
     time::Duration,
 };
 
-const ASSET: &str = "ssh-tunnel-setup-x64.exe";
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
+const ASSET: &str = "ssh-tunnel-windows-x64.exe";
+#[cfg(target_os = "macos")]
+const ASSET: &str = "ssh-tunnel-macos-arm64.pkg";
 const API: &str = "https://api.github.com/repos/SSHVPN-Connect/sshvpn-client/releases";
 const WEB: &str = "https://github.com/SSHVPN-Connect/sshvpn-client/releases/download";
+#[cfg(windows)]
 const MAX: u64 = 50 * 1024 * 1024;
+#[cfg(target_os = "macos")]
+const MAX: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy, Default)]
 pub struct Progress {
@@ -29,10 +36,13 @@ struct Release {
     tag_name: String,
     draft: bool,
     prerelease: bool,
+    body: Option<String>,
     assets: Vec<Asset>,
 }
 #[derive(Deserialize)]
 struct Asset {
+    #[serde(skip)]
+    notes: String,
     name: String,
     id: u64,
     state: String,
@@ -60,21 +70,23 @@ fn select(r: Release, current: &str) -> Result<Option<(String, Asset)>, String> 
     if v <= version(current).ok_or("Некорректная версия клиента.")? {
         return Ok(None);
     }
-    let asset = r
-        .assets
+    let mut assets = r.assets;
+    assets.sort_by_key(|a| a.name != ASSET);
+    let mut asset = assets
         .into_iter()
         .find(|a| {
-            a.name == ASSET
+            (a.name == ASSET || (cfg!(windows) && a.name == "ssh-tunnel-setup-x64.exe"))
                 && a.state == "uploaded"
                 && a.id > 0
                 && (1..=MAX).contains(&a.size)
-                && a.browser_download_url == format!("{WEB}/{tag}/{ASSET}")
+                && a.browser_download_url == format!("{WEB}/{tag}/{}", a.name)
                 && a.digest
                     .as_deref()
                     .and_then(|d| d.strip_prefix("sha256:"))
                     .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         })
-        .ok_or("В релизе нет установщика Windows с проверяемой SHA-256.")?;
+        .ok_or("В релизе нет подходящего установщика с SHA-256.")?;
+    asset.notes = r.body.unwrap_or_default();
     Ok(Some((tag, asset)))
 }
 
@@ -104,9 +116,13 @@ fn fetch(
     mut report: impl FnMut(u64),
 ) -> Result<Vec<u8>, Failure> {
     let limit = size.unwrap_or(2 * 1024 * 1024);
+    #[cfg(windows)]
     let mut cmd = Command::new(crate::tunnel::system_program("curl.exe").map_err(Failure::Local)?);
-    cmd.creation_flags(0x08000000)
-        .env_remove("SSH_TUNNEL_GITHUB_TOKEN")
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    #[cfg(target_os = "macos")]
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.env_remove("SSH_TUNNEL_GITHUB_TOKEN")
         .args([
             "-q",
             "--silent",
@@ -215,8 +231,16 @@ fn latest() -> Result<Option<(String, Asset, Option<String>)>, String> {
     unreachable!()
 }
 
-pub fn check() -> Result<Option<String>, String> {
-    Ok(latest()?.map(|(tag, _, _)| tag))
+pub fn check() -> Result<Option<(String, String)>, String> {
+    Ok(latest()?.map(|(tag, asset, _)| {
+        let notes = asset
+            .notes
+            .lines()
+            .filter(|l| !l.contains("ssh-tunnel-macos-signature:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        (tag, notes.chars().take(4000).collect())
+    }))
 }
 
 fn verify(data: &[u8], asset: &Asset) -> Result<(), String> {
@@ -224,21 +248,34 @@ fn verify(data: &[u8], asset: &Asset) -> Result<(), String> {
         return Err("Размер установщика не совпадает с данными GitHub.".into());
     }
     let mut hash = [0u8; 32];
-    let mut len = 32;
-    // Both buffers remain live for this synchronous Windows CryptoAPI call.
-    let ok = unsafe {
-        windows_sys::Win32::Security::Cryptography::CryptHashCertificate2(
-            windows_sys::w!("SHA256"),
-            0,
-            std::ptr::null(),
-            data.as_ptr(),
-            data.len() as u32,
-            hash.as_mut_ptr(),
-            &mut len,
-        )
-    };
-    if ok == 0 || len != 32 {
-        return Err("Не удалось вычислить SHA-256.".into());
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn CC_SHA256(data: *const u8, len: u32, digest: *mut u8) -> *mut u8;
+        }
+        // CommonCrypto writes exactly 32 bytes. MAX bounds the length below u32::MAX.
+        unsafe {
+            CC_SHA256(data.as_ptr(), data.len() as u32, hash.as_mut_ptr());
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut len = 32;
+        // Both buffers remain live for this synchronous Windows CryptoAPI call.
+        let ok = unsafe {
+            windows_sys::Win32::Security::Cryptography::CryptHashCertificate2(
+                windows_sys::w!("SHA256"),
+                0,
+                std::ptr::null(),
+                data.as_ptr(),
+                data.len() as u32,
+                hash.as_mut_ptr(),
+                &mut len,
+            )
+        };
+        if ok == 0 || len != 32 {
+            return Err("Не удалось вычислить SHA-256.".into());
+        }
     }
     let digest = hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
     if !asset
@@ -293,38 +330,53 @@ fn download(
 }
 
 pub fn prepare(version: &str, status: Status) -> Result<PathBuf, String> {
-    let program_files = env::var_os("ProgramW6432")
-        .or_else(|| env::var_os("ProgramFiles"))
-        .ok_or("Не найдена папка Program Files.")?;
-    let installed = PathBuf::from(program_files).join("SSH Tunnel");
-    let canonical = installed
-        .canonicalize()
-        .map_err(|_| "Установи SSH Tunnel через установщик из GitHub Releases.")?;
-    let program = env::current_exe()
-        .and_then(|path| path.canonicalize())
-        .map_err(|error| error.to_string())?;
-    if program.parent() != Some(canonical.as_path()) {
-        return Err(
-            "Обновление доступно для версии, установленной через установщик в Program Files."
-                .into(),
-        );
+    #[cfg(windows)]
+    {
+        let program_files = env::var_os("ProgramW6432")
+            .or_else(|| env::var_os("ProgramFiles"))
+            .ok_or("Не найдена папка Program Files.")?;
+        let installed = PathBuf::from(program_files).join("SSH Tunnel");
+        let canonical = installed
+            .canonicalize()
+            .map_err(|_| "Установи SSH Tunnel через установщик из GitHub Releases.")?;
+        let program = env::current_exe()
+            .and_then(|path| path.canonicalize())
+            .map_err(|error| error.to_string())?;
+        if program.parent() != Some(canonical.as_path()) {
+            return Err(
+                "Обновление доступно для версии, установленной через установщик в Program Files."
+                    .into(),
+            );
+        }
     }
-
+    #[cfg(target_os = "macos")]
+    if env::current_exe().map_err(|e| e.to_string())?
+        != std::path::Path::new("/Applications/SSH Tunnel.app/Contents/MacOS/ssh-tunnel")
+    {
+        return Err("Для обновления установите SSH Tunnel в папку «Программы».".into());
+    }
     let (_tag, asset, token) = latest()?
         .filter(|(tag, _, _)| tag == version)
         .ok_or("Версия релиза изменилась. Повторите проверку обновлений.")?;
     let data = download(&asset, token.as_deref(), &status, |url, t, progress| {
         fetch(url, t, Some(asset.size), progress)
     })?;
-    let update_dir = crate::Profiles::directory().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&update_dir).map_err(|e| e.to_string())?;
-    let mut staging = tempfile::NamedTempFile::new_in(&update_dir).map_err(|e| e.to_string())?;
-    staging.write_all(&data).map_err(|e| e.to_string())?;
-    let pending = update_dir.join("pending-update.exe");
-    staging.persist(&pending).map_err(|e| e.to_string())?;
-    Ok(pending)
+    #[cfg(target_os = "macos")]
+    return stage_mac(version, &asset, &data).map_err(|e| e.to_string());
+    #[cfg(windows)]
+    {
+        let update_dir = crate::Profiles::directory().map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&update_dir).map_err(|e| e.to_string())?;
+        let mut staging =
+            tempfile::NamedTempFile::new_in(&update_dir).map_err(|e| e.to_string())?;
+        staging.write_all(&data).map_err(|e| e.to_string())?;
+        let pending = update_dir.join("pending-update.exe");
+        staging.persist(&pending).map_err(|e| e.to_string())?;
+        Ok(pending)
+    }
 }
 
+#[cfg(windows)]
 pub fn launch(installer: PathBuf) -> io::Result<()> {
     let result = Command::new(&installer)
         .args(["/SILENT", "/NORESTART", "/RESTARTAPP=1"])
@@ -341,12 +393,40 @@ pub fn launch(installer: PathBuf) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn rejects_other_platform_and_unsigned_packages() {
+        let mut r = example();
+        r.assets[0].name = "ssh-tunnel-windows-x64.exe".into();
+        assert!(select(r, "5.1.2").is_err());
+        let mut a = example().assets.remove(0);
+        assert!(stage_mac("v5.1.3", &a, b"hello").is_err());
+        a.notes = "<!-- ssh-tunnel-macos-signature:AAAA -->".into();
+        assert!(stage_mac("v5.1.3", &a, b"hello").is_err());
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires local package and release notes"]
+    fn signed_package() {
+        let bytes = std::fs::read(format!("билды/macOS/{ASSET}")).unwrap();
+        let mut a = example().assets.remove(0);
+        a.size = bytes.len() as u64;
+        a.digest = Some(format!("sha256:{}", env::var("TEST_DIGEST").unwrap()));
+        a.notes = env::var("TEST_NOTES").unwrap();
+        verify(&bytes, &a).unwrap();
+        assert!(stage_mac("v99.0.0", &a, &bytes).is_err());
+        let path = stage_mac(&format!("v{}", env!("CARGO_PKG_VERSION")), &a, &bytes).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
     fn example() -> Release {
         Release {
             tag_name: "v5.1.3".into(),
             draft: false,
             prerelease: false,
+            body: None,
             assets: vec![Asset {
+                notes: String::new(),
                 name: ASSET.into(),
                 id: 1234,
                 state: "uploaded".into(),
@@ -429,4 +509,84 @@ mod tests {
             println!("verified {} bytes via {}", data.len(), url);
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn stage_mac(tag: &str, asset: &Asset, data: &[u8]) -> io::Result<PathBuf> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let invalid = || io::Error::other("Не удалось подтвердить подпись обновления SSH Tunnel.");
+    let signature = asset
+        .notes
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("<!-- ssh-tunnel-macos-signature:")?
+                .strip_suffix(" -->")
+        })
+        .filter(|s| s.len() <= 104)
+        .and_then(|s| STANDARD.decode(s).ok())
+        .ok_or_else(invalid)?;
+    let dir = tempfile::Builder::new()
+        .prefix("ssh-tunnel-update-")
+        .tempdir()?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
+    let key = dir.path().join("public.pem");
+    let sig = dir.path().join("signature");
+    let message = dir.path().join("manifest");
+    std::fs::write(&key, include_bytes!("../macos/update-public.pem"))?;
+    std::fs::write(&sig, signature)?;
+    let digest = asset.digest.as_deref().ok_or_else(invalid)?;
+    std::fs::write(&message, format!("{tag} {ASSET} {digest}\n"))?;
+    if !Command::new("/usr/bin/openssl")
+        .env_clear()
+        .args(["dgst", "-sha256", "-verify"])
+        .arg(key)
+        .arg("-signature")
+        .arg(sig)
+        .arg(message)
+        .output()?
+        .status
+        .success()
+    {
+        return Err(invalid());
+    }
+    let pending = dir.path().join(ASSET);
+    std::fs::write(&pending, data)?;
+    std::fs::write(dir.path().join("version"), tag.trim_start_matches('v'))?;
+    let _ = dir.keep();
+    Ok(pending)
+}
+
+#[cfg(target_os = "macos")]
+pub fn launch(installer: PathBuf) -> io::Result<()> {
+    let dir = installer
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing package directory"))?;
+    let expected = std::fs::read_to_string(dir.join("version"))?;
+    if !Command::new("/usr/bin/open")
+        .args(["-b", "com.apple.installer"])
+        .arg(&installer)
+        .status()?
+        .success()
+    {
+        return Err(io::Error::other("Не удалось открыть установщик macOS."));
+    }
+    // The installer launches the client in the console user session. Only clean up here.
+    Command::new("/bin/sh").env_clear().arg("-c").arg(r#"
+        app='/Applications/SSH Tunnel.app'
+        i=0
+        while [ "$i" -lt 300 ]; do
+            i=$((i+1))
+            /bin/sleep 2
+            installed=$(/usr/sbin/pkgutil --pkg-info-plist com.sshvpn-connect.ssh-tunnel.pkg 2>/dev/null | /usr/bin/plutil -extract pkg-version raw -o - - 2>/dev/null)
+            if [ "$installed" = "$1" ] && [ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$1" ]; then
+                break
+            fi
+        done
+        /bin/rm -f "$2/ssh-tunnel-macos-arm64.pkg" "$2/manifest" "$2/version" "$2/public.pem" "$2/signature"
+        /bin/rmdir "$2"
+    "#).arg("ssh-tunnel-restart").arg(expected).arg(dir)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    Ok(())
 }

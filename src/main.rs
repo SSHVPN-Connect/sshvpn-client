@@ -35,7 +35,6 @@ mod tunnel;
 #[cfg(windows)]
 mod tunnel_job;
 mod ui;
-#[cfg(windows)]
 mod updater;
 #[cfg(windows)]
 mod vpn;
@@ -414,7 +413,13 @@ impl Client {
                 .and_then(|result| result.map_err(|error| error.to_string()));
             self.active_profile = None;
             let stopped = result.is_ok();
+            #[cfg(windows)]
             self.report(result, (!switching).then_some("Туннель отключён."));
+            #[cfg(target_os="macos")]
+            {
+                let _ = switching;
+                self.report(result, None);
+            }
             return stopped;
         }
         false

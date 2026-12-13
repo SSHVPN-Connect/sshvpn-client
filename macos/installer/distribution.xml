@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="1">
+    <pkg-ref id="com.sshvpn-connect.ssh-tunnel.pkg">
+        <must-close><app id="com.sshvpn-connect.ssh-tunnel"/></must-close>
+    </pkg-ref>
+    <title>SSH Tunnel @VERSION@</title>
+    <welcome file="welcome.html"/>
+    <conclusion file="finish.html"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check><allowed-os-versions><os-version min="13.0"/></allowed-os-versions></volume-check>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <choices-outline>
+        <line choice="default">
+            <line choice="network"/>
+            <line choice="com.sshvpn-connect.ssh-tunnel.pkg"/>
+        </line>
+    </choices-outline>
+    <choice id="default"/>
+    <choice id="network" visible="false">
+        <pkg-ref id="com.sshvpn-connect.network.pkg"/>
+    </choice>
+    <pkg-ref id="com.sshvpn-connect.network.pkg" version="@VERSION@" onConclusion="none">network.pkg</pkg-ref>
+    <choice id="com.sshvpn-connect.ssh-tunnel.pkg" visible="false">
+        <pkg-ref id="com.sshvpn-connect.ssh-tunnel.pkg">
+        <must-close><app id="com.sshvpn-connect.ssh-tunnel"/></must-close>
+    </pkg-ref>
+    </choice>
+    <pkg-ref id="com.sshvpn-connect.ssh-tunnel.pkg" version="@VERSION@" onConclusion="none">client.pkg</pkg-ref>
+</installer-gui-script>

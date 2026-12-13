@@ -1,3 +1,6 @@
+#[cfg(target_os="macos")]
+#[path="mac/menu.rs"]
+mod quick_menu;
 #[path="tools.rs"]
 mod tools;
 use crate::{Authentication, Client, Connection, Mode};
@@ -140,6 +143,7 @@ pub(crate) fn tr(label: &str) -> &str {
         "Туннель" => "Tunnel",
         "Светлая тема" => "Light theme",
         "Тёмная тема" => "Dark theme",
+        "Перед установкой VPN отключится." => "VPN will disconnect before installation.",
         "Проверить обновления" => "Check for updates",
         "Управление подключением" => "Connection controls",
         "Режим подключения" => "Connection mode",
@@ -149,6 +153,7 @@ pub(crate) fn tr(label: &str) -> &str {
         "Не подключено" => "Disconnected",
         "Подключение…" => "Connecting…",
         "Подключено" => "Connected",
+        "Туннель активен" => "Tunnel active",
         "Подключить" => "Connect",
         "Отключить" => "Disconnect",
         "Установить Zapret" => "Install Zapret",
@@ -573,11 +578,10 @@ fn paint_toast_content(ui: &mut Ui, toast: &Toast, color: Color32) -> bool {
     response.on_hover_text("Закрыть уведомление").clicked()
 }
 
-#[cfg(windows)]
 enum UpdateJob {
     Check {
         automatic: bool,
-        worker: JoinHandle<Result<Option<String>, String>>,
+        worker: JoinHandle<Result<Option<(String, String)>, String>>,
     },
     Download(JoinHandle<Result<std::path::PathBuf, String>>, crate::updater::Status),
 }
@@ -589,6 +593,8 @@ struct Appearance {
     english: bool,
     last: Option<(String, String)>,
     last_id: Option<String>,
+    #[cfg(target_os="macos")]
+    recent_nodes: Vec<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -645,6 +651,8 @@ pub struct Desktop {
     animate_connection: bool,
     toasts: Vec<Toast>,
     next_toast_id: u64,
+    #[cfg(target_os="macos")]
+    menu_state: Vec<u8>,
     closing: bool,
 #[cfg(windows)]
     tray: Option<crate::tray::Tray>,
@@ -652,12 +660,11 @@ pub struct Desktop {
     pub(crate) instance_listener: Option<crate::instance::Listener>,
 #[cfg(windows)]
     tray_initialized: bool,
-#[cfg(windows)]
     update: Option<UpdateJob>,
-#[cfg(windows)]
     check_updates_on_start: bool,
-#[cfg(windows)]
     available_update: Option<String>,
+    release_notes: String,
+    pending_installer: Option<std::path::PathBuf>,
 }
 
 impl Desktop {
@@ -727,6 +734,8 @@ impl Desktop {
             animate_connection: windows_allows_motion(),
             toasts: Vec::new(),
             next_toast_id: 0,
+            #[cfg(target_os="macos")]
+            menu_state: Vec::new(),
             closing: false,
         #[cfg(windows)]
     tray: None,
@@ -734,12 +743,11 @@ impl Desktop {
     instance_listener: None,
         #[cfg(windows)]
     tray_initialized: false,
-        #[cfg(windows)]
-    update: None,
-        #[cfg(windows)]
-    check_updates_on_start: true,
-        #[cfg(windows)]
-    available_update: None,
+            update: None,
+            check_updates_on_start: true,
+            available_update: None,
+            release_notes: String::new(),
+            pending_installer: None,
         })
     }
 
@@ -869,12 +877,13 @@ impl Desktop {
                     let stopping = self.client.disconnecting.is_some();
                     let ready = self.client.tunnel.as_ref().is_some_and(Connection::is_ready);
                     let busy = stopping || (self.client.tunnel.is_some() && !ready);
-                    let status = if stopping { "Отключение…" } else if ready { "Подключено" }
+                    let status = if stopping { "Отключение…" }
+                        else if cfg!(target_os="macos") && ready && matches!(&self.client.tunnel,Some(Connection::Awg(_))) { "Туннель активен" }
+                        else if ready { "Подключено" }
                         else if matches!(&self.client.tunnel, Some(Connection::Vpn(vpn)) if vpn.is_configuring_adapter()) {
                             "Настройка адаптера"
                         } else if busy { "Подключение…" } else { "Не подключено" };
 
-#[cfg(windows)]
                     if ui.add_enabled_ui(self.update.is_none(), |ui| compact_pill(ui, "Проверить обновления", 185.0, false)).inner.clicked() {
                         self.check_for_update(false);
                     }
@@ -1004,9 +1013,9 @@ impl Desktop {
                                     Rect::from_center_size(rect.right_center()-vec2(28.,0.),vec2(15.,15.)));
                             } else if let Some(value)=delay {
                                 ui.painter().text(rect.right_center()-vec2(19.,0.),Align2::RIGHT_CENTER,
-                                    latency_label(*value),FontId::proportional(11.),if value.is_some(){mint()}else{muted()});
+                                    latency_label(*value),FontId::proportional(11.),if matches!(value,Some(crate::vless::Measurement::Https(_))){mint()}else{muted()});
                             }
-                            let clip = Rect::from_min_max(rect.min + vec2(33.0, 0.0), rect.max - vec2(if admin || testing { 44.0 } else if delay.is_some(){82.0}else{21.0}, 0.0));
+                            let clip = Rect::from_min_max(rect.min + vec2(33.0, 0.0), rect.max - vec2(if admin || testing { 44.0 } else if delay.is_some(){104.0}else{21.0}, 0.0));
                             name_text(&ui.painter().with_clip_rect(clip), clip.left_center(),
                                 &profile.name, 14., if selected { text_color() } else { muted() });
                             if active.and_then(|p| p.index) == Some(index) {
@@ -1328,6 +1337,9 @@ impl Desktop {
                 }
             }
         });
+        #[cfg(target_os="macos")]
+        ui.label(RichText::new(if ENGLISH.get(){"HTTPS via VLESS · TCP means only the server port responded"}else{"HTTPS через VLESS · TCP — ответил только порт сервера"}).color(muted()).size(12.));
+        #[cfg(windows)]
         ui.label(RichText::new(tr("Время до ответа HTTPS через VLESS · cp.cloudflare.com")).color(muted()).size(12.));
         let Some(sub)=&profile.subscription else{return};
         ui.add_space(6.);
@@ -1341,7 +1353,7 @@ impl Desktop {
                 let (rect,response,hover)=control(ui,vec2(ui.available_width(),38.),&node.name);
                 let current=sub.selected==n;
                 ui.painter().rect_filled(rect,8,mix(if current {row()}else{rail()},hover_color(),hover));
-                let clip=ui.painter().with_clip_rect(Rect::from_min_max(rect.min,rect.max-vec2(86.,0.)));
+                let clip=ui.painter().with_clip_rect(Rect::from_min_max(rect.min,rect.max-vec2(109.,0.)));
                 name_text(&clip,rect.min+vec2(10.,10.),&node.name,13.,if current{accent()}else{text_color()});
                 clip.text(rect.min+vec2(10.,27.),Align2::LEFT_CENTER,&node.endpoint,FontId::proportional(11.),muted());
                 if self.latency.active.contains(&(id,n)) {
@@ -1349,7 +1361,7 @@ impl Desktop {
                         Rect::from_center_size(rect.right_center()-vec2(21.,0.),vec2(16.,16.)));
                 } else if let Some(delay)=self.latency.values.get(&(id,n)){
                     ui.painter().text(rect.right_center()-vec2(12.,0.),Align2::RIGHT_CENTER,latency_label(*delay),
-                        FontId::proportional(12.),if delay.is_some(){mint()}else{muted()});
+                        FontId::proportional(12.),if matches!(delay,Some(crate::vless::Measurement::Https(_))){mint()}else{muted()});
                 }
                 if response.double_clicked() {
                     pick=Some((n,true));
@@ -1736,7 +1748,6 @@ impl Desktop {
         Ok(())
     }
 
-#[cfg(windows)]
     fn check_for_update(&mut self, automatic: bool) {
         self.update = Some(UpdateJob::Check {
             automatic,
@@ -1744,9 +1755,8 @@ impl Desktop {
         });
     }
 
-#[cfg(windows)]
     fn update_block_reason(&self) -> Option<&'static str> {
-        if self.client.tunnel.is_some() || self.client.disconnecting.is_some() {
+        if (cfg!(windows) && self.client.tunnel.is_some()) || self.client.disconnecting.is_some() || self.pending_switch.is_some() {
             return Some("Отключите туннель перед обновлением.");
         }
         if self.client.dirty()
@@ -1761,7 +1771,6 @@ impl Desktop {
         None
     }
 
-#[cfg(windows)]
     fn update_dialog(&mut self, ctx: &egui::Context) {
         let Some(version) = self.available_update.as_ref() else {
             return;
@@ -1821,6 +1830,16 @@ impl Desktop {
                         });
                 });
                 ui.add_space(12.0);
+                if !self.release_notes.trim().is_empty() {
+                    egui::ScrollArea::vertical().max_height(125.0).show(ui, |ui| {
+                        ui.label(&self.release_notes);
+                    });
+                    ui.add_space(8.0);
+                }
+                #[cfg(target_os="macos")]
+                if self.client.tunnel.is_some() {
+                    ui.label(tr("Перед установкой VPN отключится."));
+                }
                 if let Some(UpdateJob::Download(_, status)) = &self.update {
                     let progress = *status.lock().unwrap();
                     ui.horizontal(|ui| {
@@ -1865,7 +1884,6 @@ impl Desktop {
         }
     }
 
-#[cfg(windows)]
     fn poll_update(&mut self, ctx: &egui::Context) {
         let finished = match &self.update {
             Some(UpdateJob::Check { worker, .. }) => worker.is_finished(),
@@ -1882,11 +1900,15 @@ impl Desktop {
                     .join()
                     .unwrap_or_else(|_| Err("Проверка обновлений остановилась.".into()));
                 match result {
-                    Ok(Some(version)) => self.available_update = Some(version),
+                    Ok(Some((version, notes))) => {
+                        self.release_notes = notes;
+                        self.available_update = Some(version);
+                    },
                     Ok(None) if !automatic => {
                         self.client
                             .report(Ok(()), Some("Установлена последняя версия."));
                     }
+                    Err(_) if cfg!(target_os="macos") && automatic => {},
                     Err(error) => self.client.report(Err(error), None),
                     Ok(None) => {}
                 }
@@ -1900,11 +1922,16 @@ impl Desktop {
                     if let Some(reason) = self.update_block_reason() {
                         return Err(reason.to_owned());
                     }
+                    if self.client.tunnel.is_some() {
+                        self.pending_installer = Some(installer);
+                        self.client.disconnect();
+                        return Ok(());
+                    }
                     crate::updater::launch(installer)
                         .map_err(|error| format!("Не удалось запустить установщик: {error}"))
                 });
                 match result {
-                    Ok(()) => self.closing = true,
+                    Ok(()) => self.closing = self.pending_installer.is_none(),
                     Err(error) => self.client.report(Err(error), None),
                 }
             }
@@ -2237,7 +2264,6 @@ impl Desktop {
             self.access.refresh();
         }
         self.confirm_profile_deletion(ctx);
-#[cfg(windows)]
         self.update_dialog(ctx);
         self.show_toasts(ctx);
     }
@@ -2245,7 +2271,11 @@ impl Desktop {
 
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        #[cfg(target_os="macos")] let _=frame;
+        #[cfg(target_os="macos")]
+        {
+            let _=frame;
+            self.sync_quick_menu(ctx);
+        }
         #[cfg(windows)] {
         if !self.tray_initialized {
             self.tray_initialized = true;
@@ -2272,12 +2302,12 @@ impl eframe::App for Desktop {
             self.closing = true;
             self.client.disconnect();
         }
+        }
         if !self.closing {
             if std::mem::take(&mut self.check_updates_on_start) {
                 self.check_for_update(true);
             }
             self.poll_update(ctx);
-        }
         }
         if ctx.input(|input| input.viewport().close_requested()) {
             #[cfg(windows)]
@@ -2286,7 +2316,14 @@ impl eframe::App for Desktop {
                 crate::tray::hide(frame);
             }
             #[cfg(windows)] let close=self.closing || self.tray.is_none();
-            #[cfg(target_os="macos")] let close=true;
+            #[cfg(target_os="macos")]
+            let close = {
+                if !self.closing {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    quick_menu::hide();
+                }
+                self.closing
+            };
             if close && (self.client.tunnel.is_some() || self.client.disconnecting.is_some()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.closing = true;
@@ -2295,6 +2332,14 @@ impl eframe::App for Desktop {
         }
         let stopped=self.client.poll_disconnect(self.pending_switch.is_some());
         if self.client.disconnecting.is_none() {
+            if let Some(installer) = self.pending_installer.take() {
+                if stopped && !self.closing && self.client.tunnel.is_none() {
+                    match crate::updater::launch(installer) {
+                        Ok(()) => self.closing = true,
+                        Err(e) => self.client.report(Err(e.to_string()), None),
+                    }
+                }
+            }
             if let Some((index,node,changed))=self.pending_switch.take() {
                 if stopped && !self.closing && self.client.profiles.entries.get(index).is_some() {
 
@@ -2314,6 +2359,8 @@ impl eframe::App for Desktop {
         if let Some(tunnel) = &mut self.client.tunnel {
             let was_ready = tunnel.is_ready();
             if let Err(error) = tunnel.poll() {
+                #[cfg(target_os="macos")]
+                unsafe { quick_menu::ssh_menu_reveal_error(); }
                 self.switched_profile=false;
                 self.client.report(Err(error), None);
                 self.client.disconnect();
@@ -3027,8 +3074,14 @@ fn name_tip(ui: &mut Ui, label: &str) {
     name_text(ui.painter(), rect.left_center(), label, 13., text_color());
 }
 
-fn latency_label(delay:Option<u128>)->String{
-    delay.map_or_else(||tr("Нет ответа").to_owned(),|v|format!("{v} {}",tr("мс")))
+fn latency_label(delay:Option<crate::vless::Measurement>)->String{
+    use crate::vless::Measurement;
+    match delay {
+        Some(Measurement::Https(v))=>format!("{v} {}",tr("мс")),
+        #[cfg(target_os="macos")]
+        Some(Measurement::Tcp(v))=>format!("TCP {v} {}",tr("мс")),
+        None=>tr("Нет ответа").to_owned(),
+    }
 }
 
 #[cfg(windows)]

@@ -23,5 +23,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: SSH-Tunnel-macos-arm64
-          path: билды/macOS/ssh-tunnel-macos-arm64.dmg
+          path: |
+            билды/macOS/ssh-tunnel-macos-arm64.pkg
+            билды/macOS/ssh-tunnel-macos-arm64.dmg
           if-no-files-found: error

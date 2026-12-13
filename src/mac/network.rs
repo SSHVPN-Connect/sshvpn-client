@@ -5,14 +5,13 @@ use crate::{
 };
 use serde_json::json;
 use std::{
-    fs,
-    io::{self, Read, Write},
+    io::{self, BufRead, Read, Write},
     net::{Shutdown, ToSocketAddrs},
     os::{
         fd::AsRawFd,
         unix::{
-            fs::PermissionsExt,
-            net::{UnixListener, UnixStream},
+            fs::{FileTypeExt, MetadataExt},
+            net::UnixStream,
         },
     },
     path::PathBuf,
@@ -91,7 +90,7 @@ pub mod vpn {
                     .join()
                     .map_err(|_| "SSH")?
                     .map_err(|e| ssh_error(&mut diag, e.to_string()))?;
-                let (link, mut helper) = authorize(
+                let link = authorize(
                     json!({"mode":"ssh","endpoint":ip,"address":address,"routes":routes}),
                     &stop,
                 )?;
@@ -108,7 +107,6 @@ pub mod vpn {
                 let _ = ssh.0.kill();
                 let _ = tx.join();
                 let _ = rx.join();
-                finish(&mut helper);
                 if stop.load(Ordering::Acquire) {
                     Ok(())
                 } else {
@@ -206,52 +204,41 @@ impl Drop for Managed {
         let _ = self.0.wait();
     }
 }
-fn finish(helper: &mut Managed) {
-    let begin = Instant::now();
-    while helper.0.try_wait().ok() == Some(None) && begin.elapsed() < Duration::from_secs(8) {
-        thread::sleep(Duration::from_millis(40))
-    }
-}
-fn authorize(
-    request: serde_json::Value,
-    stop: &AtomicBool,
-) -> Result<(UnixStream, Managed), String> {
+fn authorize(request: serde_json::Value, stop: &AtomicBool) -> Result<UnixStream, String> {
+    const SOCKET: &str = "/private/var/run/com.sshvpn-connect.network.sock";
+    const SERVICE:&str="Сетевая служба SSH Tunnel недоступна. Установите приложение из PKG и разрешите фоновую службу в настройках macOS.";
     if stop.load(Ordering::Acquire) {
         return Err("Cancelled".into());
     }
-    let dir = tempfile::Builder::new()
-        .prefix("st-")
-        .tempdir_in("/private/tmp")
-        .map_err(err)?;
-    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).map_err(err)?;
-    let socket = dir.path().join("control");
-    let listener = UnixListener::bind(&socket).map_err(err)?;
-    listener.set_nonblocking(true).map_err(err)?;
-    let mut helper=Managed(Command::new("/usr/bin/osascript").args(["-e","on run argv","-e",
-    "do shell script (quoted form of (item 1 of argv) & \" \" & quoted form of (item 2 of argv)) with administrator privileges",
-    "-e","end run","--"]).arg(engine()?).arg(&socket).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(err)?);
+    // The socket lives in a root-only directory. Wait for the service to verify
+    // this process before sending profile data, including on a version mismatch.
+    let meta = std::fs::symlink_metadata(SOCKET).map_err(|_| SERVICE)?;
+    if !meta.file_type().is_socket() || meta.uid() != 0 {
+        return Err(SERVICE.into());
+    }
+    let mut stream = UnixStream::connect(SOCKET).map_err(|_| SERVICE)?;
     let start = Instant::now();
-    let mut stream = loop {
+    stream
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .map_err(err)?;
+    let mut ack = [0];
+    loop {
         if stop.load(Ordering::Acquire) {
             return Err("Cancelled".into());
         }
-        if start.elapsed() > Duration::from_secs(90) || helper.0.try_wait().map_err(err)?.is_some()
-        {
-            return Err("macOS: network authorization failed or cancelled".into());
-        }
-        match listener.accept() {
-            Ok((s, _)) => {
-                let (mut uid, mut gid) = (1, 1);
-                if unsafe { libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid) } == 0 && uid == 0 {
-                    break s;
-                }
+        match stream.read(&mut ack) {
+            Ok(1) if ack[0] == 1 => break,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) && start.elapsed() < Duration::from_secs(15) =>
+            {
+                continue
             }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(50))
-            }
-            Err(e) => return Err(err(e)),
+            _ => return Err(SERVICE.into()),
         }
-    };
+    }
     stream
         .set_write_timeout(Some(Duration::from_secs(10)))
         .map_err(err)?;
@@ -284,8 +271,29 @@ fn authorize(
         return Err(String::from_utf8_lossy(&response).into_owned());
     }
     stream.set_read_timeout(None).map_err(err)?;
-    Ok((stream, helper))
+    Ok(stream)
 }
+// Keep both halves open until the helper has restored routes and ZapretMac.
+// The acknowledgement is a line. EOF is reserved for an unexpected exit.
+fn disconnect(stream: &mut UnixStream) -> Result<(), String> {
+    let missing = || "Не удалось подтвердить восстановление сети.".to_owned();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(22)))
+        .map_err(|_| missing())?;
+    stream.write_all(b"S").map_err(|_| missing())?;
+    let mut status = String::new();
+    io::BufReader::new(stream.take(512))
+        .read_line(&mut status)
+        .map_err(|_| missing())?;
+    if !status.ends_with('\n') || status.trim().is_empty() {
+        return Err(missing());
+    }
+    match status.trim() {
+        "stopped" => Ok(()),
+        error => Err(error.to_owned()),
+    }
+}
+
 pub struct Session {
     worker: Option<JoinHandle<Result<(), String>>>,
     stop: Arc<AtomicBool>,
@@ -315,23 +323,39 @@ impl Session {
         let split = routing.routes()?;
         Ok(Self::open(move |stop, ready| {
             let routes = prefixes(split, routing.exclude_ru.then_some(dir), &stop)?;
-            let request = if vless {
+            let mut bridge = None;
+            let request = if vless && config.starts_with('{') {
+                let b = crate::vless::xray::Bridge::start(&config)?;
+                let req = json!({"mode":"vless","bridge":b.request,"routes":routes,"split":routing.split});
+                bridge = Some(b);
+                req
+            } else if vless {
                 let cfg = crate::vless::configuration(&config, &routes, routing.split)?;
-                json!({"mode":"vless","outbound":cfg["outbounds"][0],"routes":routes})
+                json!({"mode":"vless","outbound":cfg["outbounds"][0],"routes":routes,"split":routing.split})
             } else {
                 json!({"mode":"awg","config":config,"routes":routes,"split":routing.split})
             };
-            let (stream, mut helper) = authorize(request, &stop)?;
+            let mut stream = authorize(request, &stop)?;
             ready.store(true, Ordering::Release);
             while !stop.load(Ordering::Acquire) {
-                if helper.0.try_wait().map_err(err)?.is_some() {
+                if bridge.as_mut().is_some_and(|b| b.stopped()) {
+                    disconnect(&mut stream)?;
+                    return Err("Xray завершил работу.".into());
+                }
+                let mut p = libc::pollfd {
+                    fd: stream.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let n = unsafe { libc::poll(&mut p, 1, 100) };
+                if n > 0 {
                     return Err("Network helper stopped".into());
                 }
-                thread::sleep(Duration::from_millis(100))
+                if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                    return Err(err(io::Error::last_os_error()));
+                }
             }
-            drop(stream);
-            finish(&mut helper);
-            Ok(())
+            disconnect(&mut stream)
         }))
     }
     pub fn poll(&mut self) -> Result<(), String> {
@@ -351,7 +375,15 @@ impl Session {
     pub fn stop(&mut self) -> io::Result<()> {
         self.stop.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            match worker.join() {
+                Ok(Err(message))
+                    if message.contains("ZapretMac") || message.contains("восстановление сети") =>
+                {
+                    return Err(io::Error::other(message))
+                }
+                Err(_) => return Err(io::Error::other("Network worker stopped")),
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -359,5 +391,49 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         let _ = self.stop();
+    }
+}
+
+#[cfg(test)]
+mod disconnect_tests {
+    use super::*;
+
+    fn exchange(reply: &'static [u8]) -> Result<(), String> {
+        let (mut client, mut helper) = UnixStream::pair().unwrap();
+        let worker = thread::spawn(move || {
+            let mut signal = [0];
+            helper.read_exact(&mut signal).unwrap();
+            assert_eq!(signal, *b"S");
+            helper.write_all(reply).unwrap();
+            if reply.ends_with(b"\n") {
+                helper
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                assert_eq!(helper.read(&mut signal).unwrap(), 0);
+            }
+        });
+        let result = disconnect(&mut client);
+        drop(client);
+        worker.join().unwrap();
+        result
+    }
+
+    #[test]
+    fn normal_disconnect_without_waiting_for_eof() {
+        assert_eq!(exchange(b"stopped\n"), Ok(()));
+    }
+
+    #[test]
+    fn restore_error_is_preserved() {
+        assert_eq!(
+            exchange(b"ZapretMac error\n"),
+            Err("ZapretMac error".into())
+        );
+    }
+
+    #[test]
+    fn incomplete_ack_is_not_success() {
+        assert!(exchange(b"").is_err());
+        assert!(exchange(b"stopped").is_err());
     }
 }

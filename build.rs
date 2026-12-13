@@ -4,6 +4,19 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/ssh-tunnel.rc");
     println!("cargo:rerun-if-changed=assets/ssh-tunnel.ico");
 
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=macos/QuickMenu.m");
+        let obj = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("quick-menu.o");
+        let status = Command::new("/usr/bin/clang")
+            .args(["-fobjc-arc", "-mmacosx-version-min=13.0", "-c", "macos/QuickMenu.m", "-o"])
+            .arg(&obj).status().expect("Compile macOS status item");
+        assert!(status.success(), "QuickMenu.m failed to compile");
+        println!("cargo:rustc-link-arg={}",obj.display());
+        println!("cargo:rustc-link-lib=framework=AppKit");
+        println!("cargo:rustc-link-lib=framework=QuartzCore");
+        println!("cargo:rustc-link-lib=objc");
+        return;
+    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

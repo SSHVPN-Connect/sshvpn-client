@@ -6,6 +6,10 @@ use std::{io::{Read,Write},
     process::{Command,Stdio},time::Duration,sync::{Arc,mpsc},thread};
 use url::Url;
 
+#[cfg(target_os="macos")]
+#[path="mac/xray.rs"]
+pub(crate) mod xray;
+
 const BAD:&str="Некорректная ссылка VLESS.";
 const UNSUP:&str="VLESS: неподдерживаемый транспорт или параметры защиты.";
 const FETCH:&str="Не удалось загрузить подписку VLESS по HTTPS.";
@@ -107,16 +111,27 @@ fn unpack(data:&[u8])->Result<Vec<(Node,String)>,String>{
     if data.len()>MAX {return Err(FETCH.into())}
     let text=std::str::from_utf8(data).map_err(|_|EMPTY)?.trim_start_matches('\u{feff}').trim();
     let decoded;
-    let text=if text.contains("://"){text}else{
+    let text=if text.starts_with(['{','[']) || text.contains("://"){text}else{
         let mut b:String=text.chars().filter(|c|!c.is_ascii_whitespace()).collect();
         while b.len()%4!=0 {b.push('=')}
         decoded=STANDARD.decode(&b).or_else(|_|URL_SAFE.decode(&b)).map_err(|_|EMPTY)?;
         std::str::from_utf8(&decoded).map_err(|_|EMPTY)?.trim_start_matches('\u{feff}')
     };
+    #[cfg(target_os="macos")]
+    if text.trim_start().starts_with(['{','[']){
+        let entries=xray::json_entries(text.as_bytes());
+        return if entries.is_empty(){Err(EMPTY.into())}else{Ok(entries)}
+    }
     let mut nodes=Vec::new();
     let mut seen=std::collections::HashSet::new();
     for line in text.lines().map(str::trim).filter(|s|s.starts_with("vless://")){
         if !seen.insert(line){continue}
+        #[cfg(target_os="macos")]
+        if let Some(pair)=xray::xhttp(line){
+            nodes.push(pair);
+            if nodes.len()>1024{return Err("В подписке больше 1024 узлов.".into())}
+            continue
+        }
         if let Ok((node,_))=parse(line){
             nodes.push((node,line.to_owned()));
             if nodes.len()>1024{return Err("В подписке больше 1024 узлов.".into())}
@@ -126,7 +141,7 @@ fn unpack(data:&[u8])->Result<Vec<(Node,String)>,String>{
     Ok(nodes)
 }
 
-fn download(source:&str)->Result<Vec<u8>,String>{
+fn download_as(source:&str,agent:&str)->Result<Vec<u8>,String>{
     let url=Url::parse(source).map_err(|_|FETCH)?;
     if source.len()>8192 || url.scheme()!="https" || !url.username().is_empty() || url.password().is_some()
         || source.chars().any(|c|c.is_control()||matches!(c,'"'|'\\')) {return Err(FETCH.into())}
@@ -134,7 +149,7 @@ fn download(source:&str)->Result<Vec<u8>,String>{
     let mut child=Command::new(system_program("curl.exe")?).creation_flags(0x08000000)
         .args(["-q","--globoff","--silent","--fail","--location","--max-redirs","4","--proto","=https",
             "--proto-redir","=https","--connect-timeout","8","--max-time","25","--max-filesize","4194304",
-            "--user-agent",concat!("SSH-Tunnel/",env!("CARGO_PKG_VERSION")),"--config","-"])
+            "--user-agent",agent,"--config","-"])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_|FETCH)?;
     let mut data=Vec::new();
     let written=writeln!(child.stdin.take().unwrap(),"url = \"{}\"",url.as_str());
@@ -144,7 +159,7 @@ fn download(source:&str)->Result<Vec<u8>,String>{
 }
 
 pub fn prepare(p:SavedProfile,input:&str)->Result<SavedProfile,String>{
-    prepare_with(p,input,download)
+    prepare_with(p,input,|url|download_as(url,concat!("SSH-Tunnel/",env!("CARGO_PKG_VERSION"))))
 }
 
 fn prepare_with(mut p:SavedProfile,input:&str,fetch:impl FnOnce(&str)->Result<Vec<u8>,String>)->Result<SavedProfile,String>{
@@ -156,10 +171,17 @@ fn prepare_with(mut p:SavedProfile,input:&str,fetch:impl FnOnce(&str)->Result<Ve
     }
     let (node,secret)=if text.starts_with("https://"){
         let entries=unpack(&fetch(text)?)?;
+        #[cfg(target_os="macos")]
+        let entries=if entries.iter().any(|(_,link)|link.starts_with('{')) && entries.iter().any(|(_,link)|link.starts_with("vless://")){
+            // Mixed feeds may put their balancers only in the Happ-compatible representation.
+            let extra=download_as(text,concat!("Happ/3.0 (macOS; SSH-Tunnel/",env!("CARGO_PKG_VERSION"),")")).ok().map(|data|xray::json_entries(&data)).unwrap_or_default();
+            xray::merge(entries,extra)
+        }else{entries};
+        if entries.len()>1024{return Err("В подписке больше 1024 узлов.".into())}
         let (nodes,links):(Vec<_>,Vec<_>)=entries.into_iter().unzip();
         let old=p.subscription.as_ref().and_then(|s|s.nodes.get(s.selected));
         let index=old.and_then(|n|nodes.iter().position(|v|v==n)
-            .or_else(||nodes.iter().position(|v|v.endpoint==n.endpoint))
+            .or_else(||nodes.iter().position(|v|!n.endpoint.starts_with("JSON · ") && v.endpoint==n.endpoint))
             .or_else(||nodes.iter().position(|v|v.name==n.name))).unwrap_or(0);
         let source=credentials::encrypt(text).map_err(|_|FETCH)?;
         if p.name.trim().is_empty(){p.name=Url::parse(text).map_err(|_|FETCH)?.host_str().unwrap_or("VLESS").into()}
@@ -181,6 +203,11 @@ pub fn selected_link(profile:&SavedProfile,secret:String)->Result<String,String>
     if let Some(sub)=&profile.subscription{
         let list:Vec<String>=serde_json::from_str(&secret).map_err(|_|BAD)?;
         let link=list.get(sub.selected).ok_or(BAD)?;
+        #[cfg(target_os="macos")]
+        if link.starts_with('{'){
+            if sub.nodes.get(sub.selected)!=Some(&xray::node(link)?){return Err(BAD.into())}
+            return Ok(link.clone())
+        }
         if sub.nodes.get(sub.selected)!=Some(&parse(link)?.0){return Err(BAD.into())}
         return Ok(link.clone())
     }
@@ -237,16 +264,24 @@ pub fn probe_id(profile: &SavedProfile) -> u64 {
     hash.finish()
 }
 
+// An HTTPS result always takes priority over a port-only measurement.
+#[derive(Clone,Copy,Debug,Eq,PartialEq,Ord,PartialOrd)]
+pub enum Measurement {
+    Https(u128),
+    #[cfg(target_os="macos")]
+    Tcp(u128),
+}
+
 #[derive(Default)]
 pub struct Latency {
-    pub values: std::collections::HashMap<Key,Option<u128>>,
+    pub values: std::collections::HashMap<Key,Option<Measurement>>,
     pub active: std::collections::HashSet<Key>,
     pub total: usize,
     rx: Option<mpsc::Receiver<ProbeEvent>>,
 }
 enum ProbeEvent {
     Started(Key),
-    Done(Key, Option<u128>),
+    Done(Key, Option<Measurement>),
 }
 impl Latency {
     pub fn running(&self)->bool { self.rx.is_some() }
@@ -282,8 +317,12 @@ impl Latency {
             thread::spawn(move||{
                 for (key,link) in items.iter().skip(i).step_by(4) {
                     if tx.send(ProbeEvent::Started(*key)).is_err(){break}
-                    let result=engine.as_ref().zip(link.as_ref()).and_then(|(exe,uri)|
-                        probe(exe,uri,"https://cp.cloudflare.com/generate_204"));
+                    let result=engine.as_ref().zip(link.as_ref()).and_then(|(exe,uri)|{
+                        let target="https://cp.cloudflare.com/generate_204";
+                        #[cfg(target_os="macos")]
+                        if uri.starts_with('{'){return xray::probe(uri,target)}
+                        probe(exe,uri,target).map(Measurement::Https)
+                    });
                     if tx.send(ProbeEvent::Done(*key,result)).is_err(){break}
                 }
             });
@@ -315,7 +354,7 @@ mod tests{
         tx.send(ProbeEvent::Started((1,1))).unwrap();
         latency.poll();
         assert_eq!(latency.active.len(),2);
-        tx.send(ProbeEvent::Done((1,1),Some(230))).unwrap();
+        tx.send(ProbeEvent::Done((1,1),Some(Measurement::Https(230)))).unwrap();
         latency.poll();
         assert_eq!(latency.active.len(),1);
         assert!(latency.active.contains(&(1,0)));

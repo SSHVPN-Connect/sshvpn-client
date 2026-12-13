@@ -13,7 +13,8 @@ for cmd in cargo rustc python3 codesign iconutil hdiutil; do
 done
 python3 -c 'import sys; assert sys.version_info >= (3,10), "Install Python 3.10+"'
 mkdir -p target/mac-build билды/macOS
-work="$(mktemp -d "$PWD/target/mac-build/run.XXXXXXXX")"
+work="$(mktemp -d /private/tmp/ssh-tunnel-build.XXXXXXXX)"
+trap 'rm -rf "$work"' EXIT
 app="$work/image/SSH Tunnel.app"
 bin="$app/Contents/MacOS"
 res="$app/Contents/Resources"
@@ -41,6 +42,14 @@ echo "eabde74438348b7e4566515eb76a7b575578fd38578189ecbd98586e50c462b5  $archive
 tar -xzf "$archive" -C "$work"
 cp "$work/$asset/sing-box" "$bin/"
 cp "$work/$asset/LICENSE" "$res/SING-BOX-LICENSE"
+xr="$PWD/target/mac-build/Xray-macos-arm64-v8a-26.11.9.zip"
+if [[ ! -f "$xr" ]]; then
+  curl -q --proto '=https' --proto-redir '=https' -fLsS --retry 3 https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-macos-arm64-v8a.zip -o "$work/xray.zip"
+  mv "$work/xray.zip" "$xr"
+fi
+echo "233f0c66681cd0726f81a6b2b6ed6a5710869e312047b522e46ed53035bebd26  $xr" | shasum -a 256 -c -
+unzip -p "$xr" xray > "$bin/xray"
+unzip -p "$xr" LICENSE > "$res/XRAY-LICENSE"
 echo '4/5 · Network diagnostics'
 python3 -m venv "$work/venv"
 py="$work/venv/bin/python"
@@ -61,13 +70,15 @@ for executable in "$bin/"*; do
   lipo -verify_arch arm64 "$executable"
   codesign --force --sign - "$executable"
 done
-codesign --force --sign - "$app"
+codesign --force --options runtime --sign - "$app"
 codesign --verify --deep --strict "$app"
+bash macos/package.sh "$app"
 "$bin/sing-box" version
 "$bin/rkn-check" --help >/dev/null
-ln -s /Applications "$work/image/Applications"
+mkdir "$work/disk"
+cp билды/macOS/ssh-tunnel-macos-arm64.pkg "$work/disk/"
 out="$PWD/билды/macOS/ssh-tunnel-macos-arm64.dmg"
-hdiutil create -fs HFS+ -volname "SSH Tunnel" -srcfolder "$work/image" -format UDZO "$work/test.dmg"
+hdiutil create -fs HFS+ -volname "SSH Tunnel" -srcfolder "$work/disk" -format UDZO "$work/test.dmg"
 hdiutil verify "$work/test.dmg"
 mv "$work/test.dmg" "$out"
 shasum -a 256 "$out"

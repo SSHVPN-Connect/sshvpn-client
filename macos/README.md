@@ -1,28 +1,23 @@
-# SSH Tunnel для Apple Silicon
+# SSH Tunnel for macOS
 
-Экспериментальный порт 5.1.2 для macOS 13 и новее. Архив содержит комплект для сборки. Проверка на физическом Mac ещё не проводилась.
+**Experimental support for Apple Silicon.** SSH Tunnel runs on macOS 13 or later. VLESS requires macOS 26 or later. The [5.1.2 installer](https://github.com/SSHVPN-Connect/sshvpn-client/releases/download/v5.1.2/ssh-tunnel-macos-arm64.pkg) is not signed with a Developer ID Installer certificate or notarized by Apple.
 
-## Как получить DMG
+## Connections
 
-1. Распакуйте архив на Mac. Установите Xcode Command Line Tools, актуальный Rust для ARM64 и Python 3.11 или 3.12 для ARM64 с поддержкой venv. При сборке из репозитория понадобится также Go 1.25 или новее. В архиве уже есть сетевой помощник.
-2. Запустите `macos/build.command` или выполните из корня проекта `bash macos/build.command`. Понадобится интернет для пакетов Cargo и Python.
-3. Откройте `билды/macOS/ssh-tunnel-macos-arm64.dmg` и перетащите SSH Tunnel в Applications.
+SSH Tunnel supports SSH VPN, local SOCKS5, single-peer IPv4 AmneziaWG profiles and VLESS. Each profile can route IPv4 traffic through the tunnel or limit it to selected networks. Per-app routing is available on Windows only.
 
-Сборка использует локальную подпись ad hoc. Подпись Developer ID и нотариализация не настроены. При запросе системных прав проверьте, что запускаете свою сборку. Не отключайте Gatekeeper.
+The **22** menu bar icon shows the active connection. The menu groups profiles by protocol, expands VLESS subscriptions and lists recently connected servers first. Closing the main window keeps the tunnel running.
 
-Для сборки в GitHub Actions предусмотрен ручной сценарий Build macOS ARM64. Он сохраняет DMG как артефакт запуска без создания релиза.
+## VLESS subscriptions
 
-## Что проверить на Mac
+The client supports VLESS links, XHTTP and compatible Xray JSON groups. It uses VLESS servers from the subscription and manages its own routing rules. A subscription refresh can request both the standard and Happ-compatible formats from the same provider.
 
-- Открывается окно с профилями, переключаются RU и EN. После перезапуска доступен сохранённый профиль. Данные лежат в `~/Library/Application Support/SSH Tunnel`, ключ шифрования хранится в Keychain. Зашифрованные секреты из Windows не переносятся.
-- SOCKS5 использует системный OpenSSH. Проверьте авторизацию ключом и паролем, приглашение, локальный порт и его освобождение после отключения.
-- SSH VPN, AWG и VLESS запускают сетевой помощник с подтверждением macOS. Проверьте внешний адрес, DNS, подключение по CIDR и восстановление маршрутов после остановки. Не используйте для чувствительного трафика до проверки маршрутов и DNS.
-- Для AWG поддерживается один IPv4-пир. Каскад, скрипты в конфигурациях и IPv6 через VPN не поддерживаются. Настройки DNS и исключения РФ требуют проверки на реальном Mac. Большое число подсетей может замедлить подключение.
-- Для VLESS проверьте ссылку, подписку и тест задержки. Режим по приложениям, Zapret, Windows-трей и Windows-обновлятор в порт не входят.
-- В разделе «Другое» доступна диагностика RKN Block Checker.
+Latency checks measure the time to an HTTPS response through a server. For auto-selection groups, the client checks members in batches. **TCP** indicates that a direct connection to the server port succeeded while the HTTPS check failed. It does not confirm that the tunnel works.
 
-## Компоненты
+## System integration
 
-- AmneziaWG Go v3.1.20260814 — https://github.com/amnezia-vpn/amneziawg-go/tree/v3.1.20260814. Лицензия в AWG-LICENSE. Сборка помощника из исходников — `cd macos/net && CGO_ENABLED=0 go build -mod=readonly -trimpath -o ssh-tunnel-net .`.
-- sing-box 1.14.9 — https://github.com/SagerNet/sing-box/releases/tag/v1.14.9. Проверяется SHA-256 официального архива macOS ARM64. Лицензия копируется в Resources.
-- RKN Block Checker 0.6.0 — https://github.com/MayersScott/rkn-block-checker. Собирается с помощью PyInstaller.
+The installer registers an on-demand system service for VPN routes and DNS. Connecting and switching profiles use this service without repeating the administrator prompt. macOS Keychain protects the profile encryption key and may request access separately.
+
+If ZapretMac is running, SSH Tunnel temporarily pauses it system-wide during a VPN session, including split routing, and attempts to restore it on disconnect. SOCKS5 leaves ZapretMac running.
+
+The updater checks the package size, SHA-256 digest and project signature before opening the macOS installer.

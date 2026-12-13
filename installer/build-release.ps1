@@ -85,4 +85,6 @@ public static class SshTunnelInstallerShell {
 }
 # Refresh Explorer's cached executable icons after replacing an installer at the same path.
 [SshTunnelInstallerShell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+# Existing clients still request this legacy release asset.
+Copy-Item -LiteralPath $setup -Destination (Join-Path $release 'ssh-tunnel-windows-x64.exe') -Force
 Get-Item -LiteralPath $setup

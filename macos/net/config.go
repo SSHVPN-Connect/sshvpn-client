@@ -9,9 +9,33 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+
+	"github.com/amnezia-vpn/amneziawg-go/v3/device"
 )
 
+type localBridge struct {
+	Port     uint16
+	Password string
+	Targets  []netip.Addr
+}
+
+func (b *localBridge) valid() bool {
+	if b.Port < 1024 || len(b.Password) != 48 || len(b.Targets) == 0 || len(b.Targets) > 64 {
+		return false
+	}
+	if _, err := hex.DecodeString(b.Password); err != nil {
+		return false
+	}
+	for _, ip := range b.Targets {
+		if !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsPrivate() || netip.MustParsePrefix("198.18.0.0/15").Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
 type request struct {
+	Bridge                          *localBridge
 	Mode, Endpoint, Address, Config string
 	Routes                          []string
 	Split                           bool
@@ -21,12 +45,23 @@ type request struct {
 var invalid = errors.New("Invalid AmneziaWG configuration (one IPv4 peer required)")
 
 type profile struct {
+	peerKey  device.NoisePublicKey
 	address  netip.Addr
 	endpoint string
 	allowed  []netip.Prefix
 	mtu      int
 	settings string
 	dns      []string
+}
+
+// Only forward known AWG interface options, using the engine's UAPI names.
+var awgRanges = map[string]string{
+	"contentpaddingaddition": "content_padding_addition",
+	"rekeyaftertime":         "rekey_after_time",
+	"rekeytimeout":           "rekey_timeout",
+	"rejectaftertime":        "reject_after_time",
+	"keepalivetimeout":       "keepalive_timeout",
+	"maxhandshakeattempts":   "max_handshake_attempts",
 }
 
 func parse(text string) (*profile, error) {
@@ -95,7 +130,7 @@ func parse(text string) (*profile, error) {
 				return nil, invalid
 			}
 			p.mtu = n
-		case "interface.privatekey", "peer.publickey", "peer.presharedkey":
+		case "interface.headerprotectionkey", "interface.privatekey", "peer.publickey", "peer.presharedkey":
 			b, e := base64.StdEncoding.DecodeString(v)
 			if e != nil || len(b) != 32 {
 				return nil, invalid
@@ -105,12 +140,28 @@ func parse(text string) (*profile, error) {
 				return nil, invalid
 			}
 			switch k {
+			case "headerprotectionkey":
+				fmt.Fprintf(&settings, "header_protection_key=%s\n", key)
 			case "privatekey":
 				fmt.Fprintf(&settings, "private_key=%s\n", key)
 			case "publickey":
+				copy(p.peerKey[:], b)
 				p.settings = "public_key=" + key + "\n"
 			default:
 				fmt.Fprintf(&peer, "preshared_key=%s\n", key)
+			}
+		case "interface.randomtrailers", "interface.disablecookies":
+			name := "random_trailers"
+			if k == "disablecookies" {
+				name = "disable_cookies"
+			}
+			switch strings.ToLower(v) {
+			case "on", "true", "yes", "1":
+				fmt.Fprintf(&settings, "%s=true\n", name)
+			case "off", "false", "no", "0":
+				fmt.Fprintf(&settings, "%s=false\n", name)
+			default:
+				return nil, invalid
 			}
 		case "peer.endpoint":
 			host, port, e := net.SplitHostPort(v)
@@ -126,7 +177,12 @@ func parse(text string) (*profile, error) {
 		case "interface.jc", "interface.jmin", "interface.jmax", "interface.s1", "interface.s2", "interface.s3", "interface.s4", "interface.h1", "interface.h2", "interface.h3", "interface.h4", "interface.i1", "interface.i2", "interface.i3", "interface.i4", "interface.i5":
 			fmt.Fprintf(&settings, "%s=%s\n", k, v)
 		default:
-			return nil, invalid
+			name, ok := awgRanges[k]
+			var interval device.UintRange
+			if section != "interface" || !ok || interval.FromString(v) != nil {
+				return nil, invalid
+			}
+			fmt.Fprintf(&settings, "%s=%s\n", name, v)
 		}
 	}
 	if !seen["privatekey"] || p.settings == "" || p.endpoint == "" || !p.address.IsValid() || len(p.allowed) == 0 || len(p.allowed) > 2048 {
