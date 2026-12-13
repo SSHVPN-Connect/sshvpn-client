@@ -45,6 +45,25 @@ if ($DependencyDir -ne $release) {
     }
 }
 
+# Official Xray-core release, pinned to the Apple Silicon client version.
+$archive = Join-Path $target 'Xray-windows-64-v26.11.9.zip'
+$digest = '1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d'
+if (!(Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $digest) {
+    & "$env:SystemRoot\System32\curl.exe" -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 180 'https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip' -o $archive
+    if ($LASTEXITCODE) { throw 'Xray download failed' }
+}
+if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $digest) { throw 'Xray archive SHA-256 mismatch' }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [IO.Compression.ZipFile]::OpenRead($archive)
+try {
+    foreach ($entry in $zip.Entries) {
+        if ($entry.FullName -eq 'xray.exe' -or $entry.FullName -eq 'LICENSE') {
+            $name = if ($entry.FullName -eq 'LICENSE') { 'XRAY-LICENSE.txt' } else { 'xray.exe' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $release $name), $true)
+        }
+    }
+} finally { $zip.Dispose() }
+
 $diagnostics = Join-Path $DependencyDir 'diagnostics'
 foreach ($file in 'rkn-check.exe','remote.zip') {
     if (!(Test-Path -LiteralPath (Join-Path $diagnostics $file))) { throw "Missing $file" }

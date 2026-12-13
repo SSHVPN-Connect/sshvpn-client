@@ -18,7 +18,7 @@ const ASSET: &str = "ssh-tunnel-macos-arm64.pkg";
 const API: &str = "https://api.github.com/repos/SSHVPN-Connect/sshvpn-client/releases";
 const WEB: &str = "https://github.com/SSHVPN-Connect/sshvpn-client/releases/download";
 #[cfg(windows)]
-const MAX: u64 = 50 * 1024 * 1024;
+const MAX: u64 = 96 * 1024 * 1024;
 #[cfg(target_os = "macos")]
 const MAX: u64 = 256 * 1024 * 1024;
 

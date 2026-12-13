@@ -57,8 +57,10 @@ fn error(code:i32)->String{
     }.into()
 }
 
+type Connected = (Channel, Option<crate::vless::xray::Bridge>);
 pub struct Tunnel {
-    pending:Option<JoinHandle<Result<Channel,String>>>,
+    pending:Option<JoinHandle<Result<Connected,String>>>,
+    bridge:Option<crate::vless::xray::Bridge>,
     service:Option<Channel>,
     cancel:Arc<AtomicBool>,
 }
@@ -75,23 +77,33 @@ impl Tunnel {
             }else if let Some(ranges)=ranges {
                 ranges.non_ru_prefixes().into_iter().map(|(a,b)|format!("{a}/{b}")).collect()
             }else{vec![]};
+            let bridge=if vless && config.starts_with('{') {
+                Some(crate::vless::xray::Bridge::start(&config)?)
+            } else {None};
+            let config=bridge.as_ref().map(|b|b.request.to_string()).unwrap_or(config);
             let req=Request{config,routes,split:routing.split};
             let request=if vless {ServiceRequest::Vless(req)}else{ServiceRequest::Awg(req)};
-            Channel::connect(&request,&flag)
+            Channel::connect(&request,&flag).map(|channel|(channel,bridge))
         });
-        Ok(Self{pending:Some(pending),service:None,cancel})
+        Ok(Self{pending:Some(pending),service:None,bridge:None,cancel})
     }
     pub fn poll(&mut self)->Result<(),String>{
         if self.pending.as_ref().is_some_and(|t|t.is_finished()){
-            self.service=Some(self.pending.take().unwrap().join().map_err(|_|error(0))??);
+            let (channel,bridge)=self.pending.take().unwrap().join().map_err(|_|error(0))??;
+            self.service=Some(channel);
+            self.bridge=bridge;
         }
+        if self.bridge.as_mut().is_some_and(|b|b.stopped()){return Err("Xray завершил работу.".into())}
         if let Some(ch)=&mut self.service { ch.poll_apps()?; }
         Ok(())
     }
     pub fn is_ready(&self)->bool{self.service.is_some()}
     pub fn stop(&mut self)->io::Result<()>{
         self.cancel.store(true,Ordering::Release);
-        if let Some(t)=self.pending.take(){self.service=t.join().ok().and_then(Result::ok);}
+        if let Some(t)=self.pending.take(){
+            if let Ok(Ok((channel,bridge)))=t.join(){self.service=Some(channel); self.bridge=bridge;}
+        }
+        let _bridge=self.bridge.take();
         if let Some(ch)=self.service.take(){ch.stop().map_err(io::Error::other)?;}
         Ok(())
     }

@@ -495,7 +495,7 @@ fn serve_connection(channel: &mut Channel, driver: &wintun::Wintun, adapters: &A
         let request = match request {
             ServiceRequest::System(request) => request,
             ServiceRequest::Vless(config) => {
-                let settings=crate::vless::configuration(&config.config,&config.routes,config.split)?;
+                let settings=crate::vless::service_configuration(&config.config,&config.routes,config.split)?;
                 let mut engine=crate::app_tunnel::Engine::launch(settings)?;
                 let result=(|| {
                     let start=Instant::now();

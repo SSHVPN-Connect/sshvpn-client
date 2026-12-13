@@ -323,6 +323,10 @@ pub(crate) fn tr(label: &str) -> &str {
         "AWG: ошибка запуска UDP-туннеля." => "AWG: could not start the UDP tunnel.",
         "AWG: не удалось настроить адреса, маршруты или DNS." => "AWG: could not configure addresses, routes or DNS.",
         "AWG: недопустимый размер или запрещённая директива конфигурации." => "AWG: unsupported file size or configuration directive.",
+        "Не удалось запустить Xray." => "Could not start Xray.",
+        "Xray завершил работу." => "Xray stopped.",
+        "Xray не смог запустить профиль VLESS." => "Xray could not start this VLESS profile.",
+        "VLESS: серверы группы не найдены в DNS." => "VLESS: DNS lookup failed for all group servers.",
         "Некорректная ссылка VLESS." => "Invalid VLESS link.",
         "VLESS: неподдерживаемый транспорт или параметры защиты." => "VLESS: unsupported transport or security settings.",
         "Не удалось загрузить подписку VLESS по HTTPS." => "Could not download the VLESS subscription over HTTPS.",
@@ -342,7 +346,7 @@ pub(crate) fn tr(label: &str) -> &str {
         "мс" => "ms",
         "Ссылка VLESS или подписка" => "VLESS link or subscription",
         "Оставьте поле пустым, чтобы сохранить текущую ссылку." => "Leave blank to keep the current link.",
-        "Вставьте vless:// или HTTPS-ссылку на подписку. После сохранения выберите узел в профиле." => "Paste a vless:// link or HTTPS subscription URL. Save, then select a server in the profile.",
+        "Вставьте vless:// (включая XHTTP) или HTTPS-ссылку на подписку. Поддерживаются JSON-группы Xray." => "Paste a vless:// link (including XHTTP) or an HTTPS subscription URL. Xray JSON groups are supported.",
         "VLESS: ошибка запуска sing-box." => "VLESS: sing-box failed to start.",
         "Проверить все" => "Test all",
         "Настройка сервера" => "Server setup",
@@ -1337,10 +1341,7 @@ impl Desktop {
                 }
             }
         });
-        #[cfg(target_os="macos")]
         ui.label(RichText::new(if ENGLISH.get(){"HTTPS via VLESS · TCP means only the server port responded"}else{"HTTPS через VLESS · TCP — ответил только порт сервера"}).color(muted()).size(12.));
-        #[cfg(windows)]
-        ui.label(RichText::new(tr("Время до ответа HTTPS через VLESS · cp.cloudflare.com")).color(muted()).size(12.));
         let Some(sub)=&profile.subscription else{return};
         ui.add_space(6.);
         ui.label(RichText::new(format!("{} · {}",tr("Узлы подписки"),sub.nodes.len())).strong());
@@ -1645,7 +1646,7 @@ impl Desktop {
             let note=if self.client.draft.encrypted_secret.is_some() {
                 "Оставьте поле пустым, чтобы сохранить текущую ссылку."
             } else {
-                "Вставьте vless:// или HTTPS-ссылку на подписку. После сохранения выберите узел в профиле."
+                "Вставьте vless:// (включая XHTTP) или HTTPS-ссылку на подписку. Поддерживаются JSON-группы Xray."
             };
             ui.label(RichText::new(tr(note)).color(muted()).size(12.0));
             return;
@@ -3078,7 +3079,6 @@ fn latency_label(delay:Option<crate::vless::Measurement>)->String{
     use crate::vless::Measurement;
     match delay {
         Some(Measurement::Https(v))=>format!("{v} {}",tr("мс")),
-        #[cfg(target_os="macos")]
         Some(Measurement::Tcp(v))=>format!("TCP {v} {}",tr("мс")),
         None=>tr("Нет ответа").to_owned(),
     }

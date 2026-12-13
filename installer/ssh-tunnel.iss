@@ -28,7 +28,7 @@ OutputBaseFilename=ssh-tunnel-setup-x64
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
-CloseApplicationsFilter=ssh-tunnel.exe,ssh-tunnel-awg.exe,wintun.dll,sing-box.exe,libcronet.dll
+CloseApplicationsFilter=ssh-tunnel.exe,ssh-tunnel-awg.exe,wintun.dll,sing-box.exe,xray.exe,libcronet.dll
 RestartApplications=no
 WizardStyle=modern
 ShowLanguageDialog=no
@@ -57,6 +57,8 @@ Source: "{#PayloadDir}\ssh-tunnel-awg.exe"; DestDir: "{app}"; Flags: ignoreversi
 Source: "{#PayloadDir}\AWG-LICENSES.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#PayloadDir}\wintun.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\WINTUN-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\xray.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\XRAY-LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#PayloadDir}\sing-box.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#PayloadDir}\libcronet.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#PayloadDir}\SING-BOX-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist

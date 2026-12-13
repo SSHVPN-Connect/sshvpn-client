@@ -6,8 +6,6 @@ use std::{io::{Read,Write},
     process::{Command,Stdio},time::Duration,sync::{Arc,mpsc},thread};
 use url::Url;
 
-#[cfg(target_os="macos")]
-#[path="mac/xray.rs"]
 pub(crate) mod xray;
 
 const BAD:&str="Некорректная ссылка VLESS.";
@@ -95,6 +93,29 @@ fn parse(link:&str)->Result<(Node, Value),String>{
 
 pub fn configuration(link:&str,routes:&[String],split:bool)->Result<Value,String>{
     let (_,out)=parse(link)?;
+    tun_config(out,routes,split)
+}
+
+#[cfg(windows)]
+pub fn service_configuration(link:&str,routes:&[String],split:bool)->Result<Value,String>{
+    if !link.starts_with('{'){return configuration(link,routes,split)}
+    // The privileged service accepts only a local bridge description, never an Xray config.
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct LocalBridge{port:u16,password:String,targets:Vec<std::net::Ipv4Addr>}
+    let b:LocalBridge=serde_json::from_str(link).map_err(|_|BAD)?;
+    if b.port==0 || b.password.len()!=48 || !b.password.bytes().all(|c|c.is_ascii_hexdigit())
+        || !(1..=64).contains(&b.targets.len()){return Err(BAD.into())}
+    let out=json!({"type":"socks","tag":"proxy","server":"127.0.0.1","server_port":b.port,
+        "version":"5","username":"vpn","password":b.password});
+    let mut cfg=tun_config(out,routes,split)?;
+    // Xray runs outside sing-box. Its upstream connections must bypass the virtual adapter.
+    cfg["inbounds"][0]["route_exclude_address"]=json!(b.targets.iter().map(|ip|format!("{ip}/32")).collect::<Vec<_>>());
+    cfg["route"]["auto_detect_interface"]=json!(false);
+    Ok(cfg)
+}
+
+fn tun_config(out:Value,routes:&[String],split:bool)->Result<Value,String>{
     if routes.len()>32768 || (split&&routes.is_empty()) || routes.iter().any(|s| {
         let Some((ip,bits))=s.split_once('/') else{return true};
         ip.parse::<std::net::Ipv4Addr>().is_err() || !bits.parse::<u8>().is_ok_and(|b|b<=32)
@@ -117,7 +138,6 @@ fn unpack(data:&[u8])->Result<Vec<(Node,String)>,String>{
         decoded=STANDARD.decode(&b).or_else(|_|URL_SAFE.decode(&b)).map_err(|_|EMPTY)?;
         std::str::from_utf8(&decoded).map_err(|_|EMPTY)?.trim_start_matches('\u{feff}')
     };
-    #[cfg(target_os="macos")]
     if text.trim_start().starts_with(['{','[']){
         let entries=xray::json_entries(text.as_bytes());
         return if entries.is_empty(){Err(EMPTY.into())}else{Ok(entries)}
@@ -126,7 +146,6 @@ fn unpack(data:&[u8])->Result<Vec<(Node,String)>,String>{
     let mut seen=std::collections::HashSet::new();
     for line in text.lines().map(str::trim).filter(|s|s.starts_with("vless://")){
         if !seen.insert(line){continue}
-        #[cfg(target_os="macos")]
         if let Some(pair)=xray::xhttp(line){
             nodes.push(pair);
             if nodes.len()>1024{return Err("В подписке больше 1024 узлов.".into())}
@@ -171,10 +190,9 @@ fn prepare_with(mut p:SavedProfile,input:&str,fetch:impl FnOnce(&str)->Result<Ve
     }
     let (node,secret)=if text.starts_with("https://"){
         let entries=unpack(&fetch(text)?)?;
-        #[cfg(target_os="macos")]
         let entries=if entries.iter().any(|(_,link)|link.starts_with('{')) && entries.iter().any(|(_,link)|link.starts_with("vless://")){
             // Mixed feeds may put their balancers only in the Happ-compatible representation.
-            let extra=download_as(text,concat!("Happ/3.0 (macOS; SSH-Tunnel/",env!("CARGO_PKG_VERSION"),")")).ok().map(|data|xray::json_entries(&data)).unwrap_or_default();
+            let extra=download_as(text,if cfg!(windows){concat!("Happ/3.0 (Windows; SSH-Tunnel/",env!("CARGO_PKG_VERSION"),")")}else{concat!("Happ/3.0 (macOS; SSH-Tunnel/",env!("CARGO_PKG_VERSION"),")")}).ok().map(|data|xray::json_entries(&data)).unwrap_or_default();
             xray::merge(entries,extra)
         }else{entries};
         if entries.len()>1024{return Err("В подписке больше 1024 узлов.".into())}
@@ -188,6 +206,9 @@ fn prepare_with(mut p:SavedProfile,input:&str,fetch:impl FnOnce(&str)->Result<Ve
         let node=nodes[index].clone();
         p.subscription=Some(Subscription{source,nodes,selected:index});
         (node,serde_json::to_string(&links).map_err(|_|BAD)?)
+    }else if let Some(pair)=xray::xhttp(text){
+        p.subscription=None;
+        pair
     }else{
         let (node,_)=parse(text)?;
         p.subscription=None;
@@ -203,7 +224,6 @@ pub fn selected_link(profile:&SavedProfile,secret:String)->Result<String,String>
     if let Some(sub)=&profile.subscription{
         let list:Vec<String>=serde_json::from_str(&secret).map_err(|_|BAD)?;
         let link=list.get(sub.selected).ok_or(BAD)?;
-        #[cfg(target_os="macos")]
         if link.starts_with('{'){
             if sub.nodes.get(sub.selected)!=Some(&xray::node(link)?){return Err(BAD.into())}
             return Ok(link.clone())
@@ -268,7 +288,6 @@ pub fn probe_id(profile: &SavedProfile) -> u64 {
 #[derive(Clone,Copy,Debug,Eq,PartialEq,Ord,PartialOrd)]
 pub enum Measurement {
     Https(u128),
-    #[cfg(target_os="macos")]
     Tcp(u128),
 }
 
@@ -319,7 +338,6 @@ impl Latency {
                     if tx.send(ProbeEvent::Started(*key)).is_err(){break}
                     let result=engine.as_ref().zip(link.as_ref()).and_then(|(exe,uri)|{
                         let target="https://cp.cloudflare.com/generate_204";
-                        #[cfg(target_os="macos")]
                         if uri.starts_with('{'){return xray::probe(uri,target)}
                         probe(exe,uri,target).map(Measurement::Https)
                     });
@@ -515,5 +533,103 @@ mod tests{
         assert!(probe(engine,&link,&target).is_some());
         assert!(probe(engine,&link,&target).is_none());
         worker.join().unwrap();
+    }
+    #[test]
+    fn encrypted_json_subscription_selects_a_group(){
+        let mut p=SavedProfile::default();
+        p.mode=Mode::Vless;
+        let x=|tag:&str|json!({"tag":tag,"protocol":"vless","settings":{"vnext":[{"address":"example.org","port":443,
+            "users":[{"id":"11111111-2222-4333-8444-555555555555"}]}]},"streamSettings":{"network":"xhttp","security":"tls","xhttpSettings":{"path":"/test"}}});
+        let body=json!([{"remarks":"Auto","outbounds":[x("a1"),x("a2")],"routing":{"balancers":[{"selector":["a"],"strategy":{"type":"leastPing"}}]}}]);
+        let encoded=STANDARD.encode(body.to_string());
+        let profile=prepare_with(p,"https://example.org/feed",|_|Ok(encoded.into_bytes())).unwrap();
+        assert_eq!(profile.connection.server,"JSON · 2 VLESS");
+        let secret=credentials::decrypt(profile.encrypted_secret.as_ref().unwrap()).unwrap();
+        let selected=selected_link(&profile,secret).unwrap();
+        assert_eq!(xray::node(&selected).unwrap().name,"Auto");
+        assert!(!serde_json::to_string(&profile).unwrap().contains("11111111-2222"));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_xhttp_bridge_roundtrip() {
+        let (Some(engine),Some(xray))=(std::env::var_os("SSH_TUNNEL_TEST_SING_BOX"),std::env::var_os("TEST_XRAY")) else{return};
+        use std::net::TcpListener;
+        let bind=||TcpListener::bind("127.0.0.1:0").unwrap();
+        let receiver=bind();
+        let target=receiver.local_addr().unwrap().port();
+        let listen=bind();
+        let address=listen.local_addr().unwrap();
+        let uri=format!("{}?security=none&type=xhttp&mode=packet-up&path=%2Ftest#Demo",URI.replace("node.example.org:443",&address.to_string()));
+        let mut profile=SavedProfile::default();
+        profile.mode=Mode::Vless;
+        let profile=prepare(profile,&uri).unwrap();
+        assert_eq!(profile.name,"Demo");
+        let secret=credentials::decrypt(profile.encrypted_secret.as_ref().unwrap()).unwrap();
+        let link=selected_link(&profile,secret).unwrap();
+        let server=json!({"log":{"loglevel":"warning"},"inbounds":[{"listen":"127.0.0.1","port":address.port(),"protocol":"vless",
+            "settings":{"clients":[{"id":"11111111-2222-4333-8444-555555555555"}],"decryption":"none"},
+            "streamSettings":{"network":"xhttp","xhttpSettings":{"path":"/test"}}}],
+            "outbounds":[{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":target}]}}]});
+        let job=crate::tunnel_job::TunnelJob::new().unwrap();
+        drop(listen);
+        let mut srv=job.spawn(Command::new(xray).args(["run","-c","stdin:"]).stdin(Stdio::piped()).stdout(Stdio::null())).unwrap();
+        srv.stdin.take().unwrap().write_all(server.to_string().as_bytes()).unwrap();
+        let deadline=Instant::now()+Duration::from_secs(12);
+        while TcpStream::connect_timeout(&address,Duration::from_millis(100)).is_err(){
+            assert!(Instant::now()<deadline && srv.try_wait().unwrap().is_none());
+            thread::sleep(Duration::from_millis(40));
+        }
+        let bridge=xray::Bridge::start(&link).unwrap();
+        let req=bridge.request.to_string();
+        let mut cfg=service_configuration(&req,&["192.0.2.0/24".into()],true).unwrap();
+        assert_eq!(cfg["inbounds"][0]["route_exclude_address"],json!(["127.0.0.1/32"]));
+        assert_eq!(cfg["inbounds"][0]["route_address"],json!(["192.0.2.0/24"]));
+        assert!(service_configuration(&link,&[],false).is_err());
+        let mut check=Command::new(&engine).args(["check","-c","stdin"]).stdin(Stdio::piped()).spawn().unwrap();
+        check.stdin.take().unwrap().write_all(cfg.to_string().as_bytes()).unwrap();
+        assert!(check.wait().unwrap().success());
+        // Exercise the real outbound without installing routes on the test machine.
+        let local=bind();
+        let client=local.local_addr().unwrap();
+        cfg["inbounds"]=json!([{"type":"direct","listen":"127.0.0.1","listen_port":client.port(),
+            "override_address":"192.0.2.1","override_port":target}]);
+        drop(local);
+        let mut sb=job.spawn(Command::new(engine).args(["run","-c","stdin"]).stdin(Stdio::piped())).unwrap();
+        sb.stdin.take().unwrap().write_all(cfg.to_string().as_bytes()).unwrap();
+        let mut stream=loop {
+            if let Ok(stream)=TcpStream::connect_timeout(&client,Duration::from_millis(100)){break stream}
+            assert!(Instant::now()<deadline && sb.try_wait().unwrap().is_none());
+            thread::sleep(Duration::from_millis(30));
+        };
+        stream.write_all(b"xhttp-ok").unwrap();
+        receiver.set_nonblocking(true).unwrap();
+        loop {
+            if let Ok((mut socket,_))=receiver.accept(){
+                socket.set_nonblocking(false).unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                // Terminate SOCKS locally: acknowledge the requested address without dialing it.
+                let mut hello=[0;2];
+                socket.read_exact(&mut hello).unwrap();
+                assert_eq!(hello[0],5);
+                let mut methods=vec![0;hello[1] as usize];
+                socket.read_exact(&mut methods).unwrap();
+                assert!(methods.contains(&0));
+                socket.write_all(&[5,0]).unwrap();
+                let mut connect=[0;10];
+                socket.read_exact(&mut connect).unwrap();
+                assert_eq!(&connect[..8],&[5,1,0,1,192,0,2,1]);
+                socket.write_all(&[5,0,0,1,127,0,0,1,0,0]).unwrap();
+                let mut data=[0u8;8];
+                socket.read_exact(&mut data).unwrap();
+                assert_eq!(&data,b"xhttp-ok");
+                socket.write_all(b"response").unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                stream.read_exact(&mut data).unwrap();
+                assert_eq!(&data,b"response");
+                break;
+            }
+            assert!(Instant::now()<deadline);
+            thread::sleep(Duration::from_millis(30));
+        }
     }
 }

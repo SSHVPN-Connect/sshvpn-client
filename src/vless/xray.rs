@@ -49,7 +49,11 @@ fn member(v: &Value) -> Option<Value> {
     let mut stream = fields(st, "security network");
     match st["network"].as_str()? {
         "xhttp" | "splithttp" => {
-            let x = &st["xhttpSettings"];
+            let x = if st["xhttpSettings"].is_object() {
+                &st["xhttpSettings"]
+            } else {
+                &st["splithttpSettings"]
+            };
             let mut cfg = fields(x, "path host mode");
             let e = &x["extra"];
             if !e["downloadSettings"].is_null() {
@@ -191,7 +195,10 @@ pub fn xhttp(link: &str) -> Option<(Node, String)> {
         .query_pairs()
         .collect::<std::collections::HashMap<_, _>>();
     let get = |k: &str| params.get(k).map(|s| s.as_ref()).unwrap_or("");
-    if !matches!(get("type"), "xhttp" | "splithttp")
+    if url.password().is_some()
+        || !matches!(url.path(), "" | "/")
+        || link.chars().any(char::is_control)
+        || !matches!(get("type"), "xhttp" | "splithttp")
         || !matches!(get("encryption"), "" | "none")
         || !matches!(get("allowInsecure"), "" | "0" | "false")
         || !get("flow").is_empty()
@@ -245,6 +252,8 @@ fn configuration(mut members: Vec<Value>, port: u16, pass: &str) -> Value {
 }
 pub struct Bridge {
     child: Child,
+    #[cfg(windows)]
+    _job: crate::tunnel_job::TunnelJob,
     pub request: Value,
     port: u16,
     password: String,
@@ -322,17 +331,32 @@ impl Bridge {
         let cfg = configuration(members, port, &password);
         let exe = std::env::current_exe()
             .map_err(|_| BAD)?
-            .with_file_name("xray");
+            .with_file_name(if cfg!(windows) { "xray.exe" } else { "xray" });
+        #[cfg(all(windows, test))]
+        let exe = std::env::var_os("TEST_XRAY")
+            .map(std::path::PathBuf::from)
+            .unwrap_or(exe);
         drop(listener);
-        let child = Command::new(exe)
+        let mut command = Command::new(exe);
+        command
             .args(["run", "-c", "stdin:"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "Не удалось запустить Xray.")?;
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        let job = crate::tunnel_job::TunnelJob::new().map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        let child = {
+            use std::os::windows::process::CommandExt;
+            job.spawn(command.creation_flags(0x08000000))
+        };
+        #[cfg(target_os = "macos")]
+        let child = command.spawn();
+        let child = child.map_err(|_| "Не удалось запустить Xray.")?;
         let mut b = Self {
             child,
+            #[cfg(windows)]
+            _job: job,
             request: json!({"port":port,"password":password,"targets":ips}),
             port,
             password,
@@ -345,7 +369,12 @@ impl Bridge {
             .map_err(|_| BAD)?;
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(5) && !b.stopped() {
-            if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            if TcpStream::connect_timeout(
+                &([127, 0, 0, 1], port).into(),
+                Duration::from_millis(100),
+            )
+            .is_ok()
+            {
                 return Ok(b);
             }
             std::thread::sleep(Duration::from_millis(40));
@@ -355,7 +384,16 @@ impl Bridge {
 }
 fn https(link: &str, target: &str, timeout: &str) -> Option<u128> {
     let mut b = Bridge::start(link).ok()?;
-    let mut child = Command::new("/usr/bin/curl")
+    #[cfg(windows)]
+    let mut curl = Command::new(crate::tunnel::system_program("curl.exe").ok()?);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        curl.creation_flags(0x08000000);
+    }
+    #[cfg(target_os = "macos")]
+    let mut curl = Command::new("/usr/bin/curl");
+    let mut child = curl
         .args([
             "-q",
             "--silent",
@@ -366,7 +404,7 @@ fn https(link: &str, target: &str, timeout: &str) -> Option<u128> {
             "--config",
             "-",
             "--output",
-            "/dev/null",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
             "--write-out",
             "%{http_code} %{time_starttransfer}",
             target,

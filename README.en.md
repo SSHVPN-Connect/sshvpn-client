@@ -25,6 +25,8 @@ On Windows, closing the window minimizes the client to the system tray. Choose *
 
 ## VLESS subscriptions
 
+On Windows and macOS, you can import an XHTTP `vless://` link or an HTTPS subscription with compatible Xray JSON groups. For automatic selection groups, the client checks multiple servers. A **TCP** label means that only the server port responded. A latency value without the TCP label indicates a successful HTTPS request through the tunnel.
+
 Refresh a subscription to get its current node list. The latency test sends an HTTPS request through each node and measures how long the test endpoint takes to respond through that configuration. Double-click a node to connect.
 
 ## Routing
