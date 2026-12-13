@@ -8,6 +8,10 @@ SSH Tunnel is a client for Windows x64 and Apple Silicon Macs (experimental) for
 
 [Download for Windows x64](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest/download/ssh-tunnel-setup-x64.exe) · [macOS for Apple Silicon (experimental)](https://github.com/SSHVPN-Connect/sshvpn-client/releases/download/v5.1.2/ssh-tunnel-macos-arm64.pkg) · [Release notes](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest)
 
+## User guide
+
+[Step-by-step instructions for connections, invitations and routing](docs/guide.en.md)
+
 ## Choose a connection
 
 | Mode | Use it to | What you need |
