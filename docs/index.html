@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSH Tunnel — VPN-клиент для Windows и macOS</title>
+<meta name="description" content="Подключайтесь к своему серверу по SSH, импортируйте AmneziaWG или выбирайте узлы VLESS с XHTTP. Настраивайте маршруты и делитесь доступом по приглашению.">
+<meta name="theme-color" content="#08121c">
+<link rel="canonical" href="https://sshvpn-connect.github.io/sshvpn-client/">
+<link rel="alternate" hreflang="ru" href="https://sshvpn-connect.github.io/sshvpn-client/">
+<link rel="alternate" hreflang="en" href="https://sshvpn-connect.github.io/sshvpn-client/en/">
+<link rel="alternate" hreflang="x-default" href="https://sshvpn-connect.github.io/sshvpn-client/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sshvpn-connect.github.io/sshvpn-client/">
+<meta property="og:title" content="SSH Tunnel — VPN-клиент для Windows и macOS">
+<meta property="og:description" content="Подключайтесь к своему серверу по SSH, импортируйте AmneziaWG или выбирайте узлы VLESS с XHTTP. Настраивайте маршруты и делитесь доступом по приглашению.">
+<meta property="og:image" content="https://sshvpn-connect.github.io/sshvpn-client/img/preview.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="./img/22.svg">
+<link rel="stylesheet" href="./site.css">
+<script defer src="./site.js"></script>
+</head>
+<body id="home">
+<header><nav class="wrap"><a class="brand" href="#home"><img src="./img/22.svg" alt=""> SSH Tunnel</a>
+<div class="links"><a href="#protocols">Протоколы</a><a href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md">Инструкция</a><a href="#faq">FAQ</a></div>
+<div class="actions"><a href="en/" lang="en" aria-label="English"><svg aria-hidden="true"><use href="./img/icons.svg#globe"/></svg>EN</a><a class="gh" href="https://github.com/SSHVPN-Connect/sshvpn-client" aria-label="GitHub"><svg aria-hidden="true"><use href="./img/icons.svg#git"/></svg><span>GitHub</span></a><details class="menu"><summary aria-label="Меню"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 5h18M3 12h18M3 19h18"/></svg></summary><div><a href="#protocols">Протоколы</a><a href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md">Инструкция</a><a href="#faq">FAQ</a></div></details></div>
+</nav></header>
+<main>
+<section class="hero"><canvas aria-hidden="true"></canvas>
+<div class="wrap">
+<div class="intro">
+<a class="tag" href="https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest">Последний релиз <span id="version"></span> <svg aria-hidden="true"><use href="./img/icons.svg#arrow"/></svg></a>
+<h1>SSH Tunnel</h1>
+<p class="lead">VPN-клиент для Windows и macOS. Объедините SSH, SOCKS5, AmneziaWG и VLESS в одном приложении.</p>
+<div class="downloads">
+<a class="dl" id="win" href="https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest/download/ssh-tunnel-setup-x64.exe"><svg aria-hidden="true"><use href="./img/icons.svg#win"/></svg><span>Скачать<small>Windows x64 · EXE</small></span></a>
+<a class="dl mac" id="mac" href="https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest/download/ssh-tunnel-macos-arm64.pkg"><svg aria-hidden="true"><use href="./img/icons.svg#mac"/></svg><span>Скачать<small>macOS · Apple Silicon</small></span></a>
+</div>
+<div class="under"><a href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md">Как подключиться</a><a href="#macos">macOS — экспериментально</a></div>
+</div>
+<figure role="img" aria-label="Пример интерфейса с активным SSH-профилем">
+<div class="window">
+<div class="bar"><img src="./img/22.svg" alt=""> SSH Tunnel <span>─　□　×</span></div>
+<div class="shell"><div class="side">
+<div class="item new"><svg aria-hidden="true"><use href="./img/icons.svg#plus"/></svg>Новый профиль</div>
+<div class="item group"><svg aria-hidden="true"><use href="./img/icons.svg#down"/></svg>SSH<i>2</i></div><div class="item active"><svg aria-hidden="true"><use href="./img/icons.svg#server"/></svg>Amsterdam</div><div class="item "><svg aria-hidden="true"><use href="./img/icons.svg#server"/></svg>Berlin</div><div class="item group"><svg aria-hidden="true"><use href="./img/icons.svg#down"/></svg>AWG<i>1</i></div><div class="item "><svg aria-hidden="true"><use href="./img/icons.svg#server"/></svg>Helsinki</div><div class="item group"><svg aria-hidden="true"><use href="./img/icons.svg#down"/></svg>VLESS<i>1</i></div><div class="item "><svg aria-hidden="true"><use href="./img/icons.svg#server"/></svg>Stockholm</div>
+</div>
+<div class="main">
+<div class="top">Amsterdam<div class="toggle"></div></div>
+<div class="state"><svg aria-hidden="true"><use href="./img/icons.svg#tick"/></svg><div><strong>Подключено</strong><small>SSH (VPN) · Весь IPv4</small></div></div>
+<div class="panel">
+<div class="mode"><span>Подключение</span><span>Пользователи</span><span>Маршрутизация</span></div>
+<div class="row"><span>Имя профиля</span><b>Amsterdam</b></div>
+<div class="row"><span>Сервер SSH</span><b>vpn.example.org</b></div>
+<div class="row"><span>Способ входа</span><b>Приватный ключ</b></div>
+</div></div></div></div></figure>
+</div></section>
+<section class="block" id="protocols"><div class="wrap">
+<h2>Способы подключения</h2>
+<div class="grid">
+<article class="card"><svg aria-hidden="true"><use href="./img/icons.svg#ssh"/></svg><h3>SSH (VPN)</h3><p>Направьте весь IPv4-трафик или только выбранные сети через свой SSH-сервер.</p><a class="more" href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md#ssh">Как настроить SSH (VPN)<svg aria-hidden="true"><use href="./img/icons.svg#arrow"/></svg></a></article>
+<article class="card"><svg aria-hidden="true"><use href="./img/icons.svg#socks"/></svg><h3>SOCKS5</h3><p>Подключите браузер или другую программу через локальный прокси.</p><a class="more" href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md#socks">Как настроить SOCKS5<svg aria-hidden="true"><use href="./img/icons.svg#arrow"/></svg></a></article>
+<article class="card"><svg aria-hidden="true"><use href="./img/icons.svg#awg"/></svg><h3>AmneziaWG</h3><p>Импортируйте файл .conf, вставьте конфигурацию или ссылку vpn://.</p><a class="more" href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md#awg">Как настроить AmneziaWG<svg aria-hidden="true"><use href="./img/icons.svg#arrow"/></svg></a></article>
+<article class="card"><svg aria-hidden="true"><use href="./img/icons.svg#vless"/></svg><h3>VLESS</h3><p>Добавляйте ссылки и подписки, проверяйте задержку. Доступны XHTTP и группы Xray.</p><a class="more" href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md#vless">Как настроить VLESS<svg aria-hidden="true"><use href="./img/icons.svg#arrow"/></svg></a></article>
+</div></div></section>
+<section class="block" id="faq"><div class="wrap split">
+<div><h2>Частые вопросы</h2><p>В инструкции есть пошаговая настройка профилей, приглашений и маршрутизации.</p><a class="more" href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md">Инструкция<svg aria-hidden="true"><use href="./img/icons.svg#arrow"/></svg></a></div>
+<div><details><summary>Нужен ли свой сервер?</summary><p>Для SSH можно использовать приглашение владельца. Для AWG понадобится готовая конфигурация, а для VLESS — ссылка или подписка. SSH Tunnel не предоставляет серверы.</p></details>
+<details><summary>Как поделиться подключением?</summary><p>Выберите SSH-профиль root и нажмите «Поделиться». Отправьте приглашение лично получателю. Код можно активировать один раз в течение 30 минут. Управляйте доступом во вкладке «Пользователи». <a href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md#share">Инструкция</a></p></details>
+<details><summary>Как направить через VPN только часть трафика?</summary><p>В разделе «Маршрутизация» выберите «Список CIDR» и добавьте нужные сети. В Windows для SSH (VPN) также можно выбрать приложения. Через SSH пойдут их новые TCP-соединения, перехваченный UDP блокируется.</p></details>
+<details id="macos"><summary>Какие Mac поддерживаются?</summary><p>Экспериментальная версия для Apple Silicon работает на macOS 13 и новее. Для VLESS требуется macOS 26 или новее. Пакет не подписан сертификатом Developer ID Installer и не проходил нотариализацию Apple.</p></details>
+<details><summary>Как обновить приложение?</summary><p>Клиент проверяет обновления при запуске. Если установщик заменили под тем же номером версии, скачайте его вручную. <a href="https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest">Последний релиз</a></p></details></div>
+</div></section>
+</main>
+<footer><div class="wrap"><a class="brand" href="#home"><img src="./img/22.svg" alt=""> SSH Tunnel</a><a href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md">Инструкция</a><a href="https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest">Релизы</a><a href="https://github.com/SSHVPN-Connect/sshvpn-client/issues">GitHub Issues</a></div></footer>
+</body></html>

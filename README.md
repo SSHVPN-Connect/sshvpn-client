@@ -6,7 +6,7 @@
 
 SSH Tunnel — клиент для Windows x64 и Mac с Apple Silicon (экспериментальная поддержка), в котором можно подключиться к своему SSH-серверу, импортировать конфигурацию AmneziaWG или выбрать узел из подписки VLESS. Для каждого профиля можно задать свой маршрут трафика. Интерфейс доступен на русском и английском языках.
 
-[Скачать для Windows x64](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest/download/ssh-tunnel-setup-x64.exe) · [macOS для Apple Silicon (экспериментально)](https://github.com/SSHVPN-Connect/sshvpn-client/releases/download/v5.1.2/ssh-tunnel-macos-arm64.pkg) · [Что нового](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest)
+[Сайт проекта](https://sshvpn-connect.github.io/sshvpn-client/) · [Скачать для Windows x64](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest/download/ssh-tunnel-setup-x64.exe) · [macOS для Apple Silicon (экспериментально)](https://github.com/SSHVPN-Connect/sshvpn-client/releases/download/v5.1.2/ssh-tunnel-macos-arm64.pkg) · [Что нового](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest)
 
 ## Инструкция
 
