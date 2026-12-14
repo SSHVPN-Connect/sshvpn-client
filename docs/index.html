@@ -22,8 +22,8 @@
 </head>
 <body id="home">
 <header><nav class="wrap"><a class="brand" href="#home"><img src="./img/22.svg" alt=""> SSH Tunnel</a>
-<div class="links"><a href="#protocols">Протоколы</a><a href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md">Инструкция</a><a href="#faq">FAQ</a></div>
-<div class="actions"><a href="en/" lang="en" aria-label="English"><svg aria-hidden="true"><use href="./img/icons.svg#globe"/></svg>EN</a><a class="gh" href="https://github.com/SSHVPN-Connect/sshvpn-client" aria-label="GitHub"><svg aria-hidden="true"><use href="./img/icons.svg#git"/></svg><span>GitHub</span></a><details class="menu"><summary aria-label="Меню"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 5h18M3 12h18M3 19h18"/></svg></summary><div><a href="#protocols">Протоколы</a><a href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md">Инструкция</a><a href="#faq">FAQ</a></div></details></div>
+<div class="links"><a href="#protocols">Протоколы</a><a href="#tools">Инструменты</a><a href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md">Инструкция</a><a href="#faq">FAQ</a></div>
+<div class="actions"><a href="en/" lang="en" aria-label="English"><svg aria-hidden="true"><use href="./img/icons.svg#globe"/></svg>EN</a><a class="gh" href="https://github.com/SSHVPN-Connect/sshvpn-client" aria-label="GitHub"><svg aria-hidden="true"><use href="./img/icons.svg#git"/></svg><span>GitHub</span></a><details class="menu"><summary aria-label="Меню"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 5h18M3 12h18M3 19h18"/></svg></summary><div><a href="#protocols">Протоколы</a><a href="#tools">Инструменты</a><a href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md">Инструкция</a><a href="#faq">FAQ</a></div></details></div>
 </nav></header>
 <main>
 <section class="hero"><canvas aria-hidden="true"></canvas>
@@ -54,6 +54,10 @@
 <div class="row"><span>Сервер SSH</span><b>vpn.example.org</b></div>
 <div class="row"><span>Способ входа</span><b>Приватный ключ</b></div>
 </div></div></div></div></figure>
+<dialog id="preview" aria-label="Интерфейс SSH Tunnel">
+<form method="dialog"><button>Закрыть ×</button></form>
+<div class="zoom-scroll" tabindex="0"><div class="zoom-content"></div></div>
+</dialog>
 </div></section>
 <section class="block" id="protocols"><div class="wrap">
 <h2>Способы подключения</h2>
@@ -63,11 +67,33 @@
 <article class="card"><svg aria-hidden="true"><use href="./img/icons.svg#awg"/></svg><h3>AmneziaWG</h3><p>Импортируйте файл .conf, вставьте конфигурацию или ссылку vpn://.</p><a class="more" href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md#awg">Как настроить AmneziaWG<svg aria-hidden="true"><use href="./img/icons.svg#arrow"/></svg></a></article>
 <article class="card"><svg aria-hidden="true"><use href="./img/icons.svg#vless"/></svg><h3>VLESS</h3><p>Добавляйте ссылки и подписки, проверяйте задержку. Доступны XHTTP и группы Xray.</p><a class="more" href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md#vless">Как настроить VLESS<svg aria-hidden="true"><use href="./img/icons.svg#arrow"/></svg></a></article>
 </div></div></section>
+<section class="block" id="tools"><div class="wrap">
+<h2>Дополнительные инструменты</h2>
+<p class="hint">Откройте раздел «Другое» в боковой панели SSH Tunnel.</p>
+<div class="tools">
+<article>
+<div class="tool-head"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>Windows</div>
+<h3>Zapret</h3>
+<p>Проверьте стратегии для Discord и YouTube и примените рекомендованную. В клиенте можно обновлять Zapret, включать автозапуск и игровой режим.</p>
+<p>Встроенный Zapret временно недоступен на macOS.</p>
+<a class="more" href="https://github.com/Flowseal/zapret-discord-youtube">Проект Zapret ↗</a>
+</article>
+<article>
+<div class="tool-head"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Windows · macOS</div>
+<h3>RKN Block Checker</h3>
+<p>Проверьте сеть на ограничения, укажите конкретные сайты или узнайте, доступен ли TCP-порт сервера по IP-адресу.</p>
+<p>Владелец SSH-сервера может запустить проверку с него. На сервере нужен Python 3.10 или новее.</p>
+<a class="more" href="https://github.com/MayersScott/rkn-block-checker">Проект RKN Block Checker ↗</a>
+</article>
+</div></div></section>
 <section class="block" id="faq"><div class="wrap split">
 <div><h2>Частые вопросы</h2><p>В инструкции есть пошаговая настройка профилей, приглашений и маршрутизации.</p><a class="more" href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md">Инструкция<svg aria-hidden="true"><use href="./img/icons.svg#arrow"/></svg></a></div>
 <div><details><summary>Нужен ли свой сервер?</summary><p>Для SSH можно использовать приглашение владельца. Для AWG понадобится готовая конфигурация, а для VLESS — ссылка или подписка. SSH Tunnel не предоставляет серверы.</p></details>
 <details><summary>Как поделиться подключением?</summary><p>Выберите SSH-профиль root и нажмите «Поделиться». Отправьте приглашение лично получателю. Код можно активировать один раз в течение 30 минут. Управляйте доступом во вкладке «Пользователи». <a href="https://github.com/SSHVPN-Connect/sshvpn-client/blob/main/docs/guide.md#share">Инструкция</a></p></details>
 <details><summary>Как направить через VPN только часть трафика?</summary><p>В разделе «Маршрутизация» выберите «Список CIDR» и добавьте нужные сети. В Windows для SSH (VPN) также можно выбрать приложения. Через SSH пойдут их новые TCP-соединения, перехваченный UDP блокируется.</p></details>
+<details><summary>Что проверяет тест стратегий Zapret?</summary><p>Клиент сравнивает HTTPS-ответы Discord API и тестового адреса YouTube до, во время и после проверки. Если оба адреса доступны без Zapret, рекомендация не нужна. Активный VPN может повлиять на результат. Звонки и воспроизведение видео не проверяются.</p></details>
+<details><summary>Что происходит с ZapretMac при подключении VPN?</summary><p>Если отдельно установленный ZapretMac уже работает, SSH Tunnel приостанавливает его на время VPN-сессии и пытается возобновить работу после отключения. В режиме SOCKS5 ZapretMac продолжает работать.</p></details>
+<details><summary>Что означает доступный порт в RKN Block Checker?</summary><p>Компьютер смог установить TCP-соединение с указанным портом. Для проверки входа и передачи данных подключитесь к самому профилю.</p></details>
 <details id="macos"><summary>Какие Mac поддерживаются?</summary><p>Экспериментальная версия для Apple Silicon работает на macOS 13 и новее. Для VLESS требуется macOS 26 или новее. Пакет не подписан сертификатом Developer ID Installer и не проходил нотариализацию Apple.</p></details>
 <details><summary>Как обновить приложение?</summary><p>Клиент проверяет обновления при запуске. Если установщик заменили под тем же номером версии, скачайте его вручную. <a href="https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest">Последний релиз</a></p></details></div>
 </div></section>

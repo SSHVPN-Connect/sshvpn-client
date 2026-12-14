@@ -65,3 +65,25 @@ document.addEventListener('keydown', event => {
     menu.querySelector('summary').focus();
   }
 });
+
+const figure=document.querySelector('figure');
+const preview=document.querySelector('#preview');
+if (typeof preview.showModal === 'function') {
+  const hint=document.documentElement.lang==='ru'?'Увеличить изображение':'Enlarge preview';
+  figure.dataset.zoom=hint;
+  figure.tabIndex=0;
+  figure.setAttribute('role','button');
+  figure.setAttribute('aria-haspopup','dialog');
+  figure.setAttribute('aria-label',hint+' · SSH Tunnel');
+  preview.querySelector('.zoom-content').append(figure.querySelector('.window').cloneNode(true));
+  figure.addEventListener('click',()=>{
+    preview.showModal();
+    preview.querySelector('.zoom-scroll').scrollTo(0,0);
+  });
+  figure.addEventListener('keydown',event=>{
+    if(event.key==='Enter'||event.key===' '){event.preventDefault();figure.click();}
+  });
+  preview.addEventListener('click',event=>{
+    if(event.target===preview) preview.close();
+  });
+}
