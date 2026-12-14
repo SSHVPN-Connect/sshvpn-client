@@ -63,3 +63,14 @@ Testing on an Apple Silicon Mac confirmed HTTPS access over AWG and VLESS and ve
 The **22** menu bar icon shows the active profile and server. Expand a subscription to search its servers or switch to a recent connection. The client supports XHTTP and compatible JSON auto-selection groups. A **TCP** label means that the server port responded but the HTTPS check through the tunnel did not succeed.
 
 The [macOS client](macos/README.md) includes a system network service and stores the profile encryption key in Keychain. The package lacks a Developer ID Installer signature and Apple notarization.
+
+## Roadmap
+
+- [ ] Self-hosted AmneziaWG (AWG) deployment
+- [ ] Self-hosted VLESS deployment
+- [ ] Integration with awg-router
+
+### Next phase
+
+- [ ] Android app
+- [ ] iOS app
