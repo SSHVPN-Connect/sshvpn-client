@@ -469,3 +469,171 @@ pub(crate) fn text_input(ui: &mut Ui, edit: egui::TextEdit<'_>) -> Response {
     frame.end(ui);
     response
 }
+
+// Column widths include the cell padding. Keep the header and body on the same grid.
+pub(super) fn data_table<const N: usize>(
+    ui: &mut Ui,
+    id: &str,
+    headers: [&str; N],
+    minima: [f32; N],
+    body: impl FnOnce(&mut Ui, [f32; N]),
+) {
+    let minimum = minima.iter().sum::<f32>();
+    let width = (ui.available_width() - 2.).max(minimum);
+    let widths = minima.map(|w| width * w / minimum);
+    egui::ScrollArea::horizontal().id_salt(id).show(ui, |ui| {
+        surface(rail(), 10, 0).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(0., 0.);
+            let (rect, _) = ui.allocate_exact_size(vec2(width, 34.), Sense::hover());
+            ui.painter().rect_filled(
+                rect,
+                egui::CornerRadius {
+                    nw: 9,
+                    ne: 9,
+                    ..Default::default()
+                },
+                row(),
+            );
+            let mut cells = Cells {
+                rect,
+                widths,
+                header: true,
+                index: 0,
+            };
+            for title in headers {
+                cells.cell(ui, title, muted(), false, "");
+            }
+            body(ui, widths);
+        });
+    });
+}
+
+pub(super) struct Cells<const N: usize> {
+    rect: Rect,
+    widths: [f32; N],
+    header: bool,
+    index: usize,
+}
+impl<const N: usize> Cells<N> {
+    pub(super) fn start(
+        ui: &mut Ui,
+        widths: [f32; N],
+        active: bool,
+        clickable: bool,
+    ) -> (Self, Response) {
+        let (rect, r) = ui.allocate_exact_size(
+            vec2(widths.iter().sum(), 38.),
+            if clickable {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        let p = ui.painter();
+        if active || r.hovered() {
+            let bg = if active {
+                mix(rail(), accent(), if r.hovered() { 0.07 } else { 0.035 })
+            } else {
+                row()
+            };
+            p.rect_filled(rect.shrink(1.), 6, bg);
+            if active {
+                p.rect_filled(
+                    Rect::from_min_size(rect.min + vec2(1., 8.), vec2(3., 22.)),
+                    2,
+                    accent(),
+                );
+            }
+        }
+        p.hline(
+            rect.x_range(),
+            rect.top() + 0.5,
+            Stroke::new(1_f32, mix(rail(), border(), 0.72)),
+        );
+        (
+            Self {
+                rect,
+                widths,
+                header: false,
+                index: 0,
+            },
+            r,
+        )
+    }
+    pub(super) fn cell(
+        &mut self,
+        ui: &mut Ui,
+        value: &str,
+        color: Color32,
+        badge: bool,
+        hint: &str,
+    ) {
+        let i = self.index;
+        self.index += 1;
+        let left = self.rect.left() + self.widths[..i].iter().sum::<f32>();
+        let rect = Rect::from_min_size(
+            pos2(left, self.rect.top()),
+            vec2(self.widths[i], self.rect.height()),
+        );
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let header = self.header;
+        let inset: f32 = if self.rect.width() < 520. { 6. } else { 10. };
+        let pad = if badge { inset.min(8.0_f32) } else { 0. };
+        let size = if header || badge { 12. } else { 13. };
+        let space = rect.width() - 2. * (inset + pad);
+        let text = compact_name(ui.painter(), value, space, size);
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.clone(), FontId::proportional(size), color);
+        let x = if i == 0 {
+            left + inset + pad
+        } else {
+            rect.right() - inset - pad - galley.size().x
+        };
+        let pos = pos2(x, rect.center().y - galley.size().y * 0.5);
+        let painter = ui.painter().with_clip_rect(rect.shrink(1.));
+        if badge {
+            painter.rect_filled(
+                Rect::from_center_size(
+                    pos2(x + galley.size().x * 0.5, rect.center().y),
+                    vec2(galley.size().x + 2. * pad, 22.),
+                ),
+                7,
+                mix(rail(), color, if LIGHT.get() { 0.12 } else { 0.045 }),
+            );
+        }
+        painter.galley(pos, galley, color);
+        if (!hint.is_empty() || text != value) && ui.rect_contains_pointer(rect) {
+            let tip = if hint.is_empty() {
+                value.to_owned()
+            } else if text != value {
+                format!("{value}\n{hint}")
+            } else {
+                hint.to_owned()
+            };
+            ui.interact(rect, ui.next_auto_id().with(i), Sense::hover())
+                .on_hover_text(tip);
+        }
+    }
+}
+
+pub(crate) fn user_table_row(ui: &mut Ui, active: bool, content: impl FnOnce(&mut Ui)) {
+    let background = ui.painter().add(egui::Shape::Noop);
+    let response = Frame::NONE
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            content(ui);
+        })
+        .response;
+    let hovered = response.contains_pointer();
+    let fill = match (active, hovered) {
+        (true, _) => mix(rail(), mint(), if hovered { 0.07 } else { 0.035 }),
+        (_, true) => row(),
+        _ => rail(),
+    };
+    ui.painter()
+        .set(background, egui::Shape::rect_filled(response.rect, 8, fill));
+}

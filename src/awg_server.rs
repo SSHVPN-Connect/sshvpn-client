@@ -988,7 +988,7 @@ impl Manager {
                     let selected = current
                         .is_some_and(|p| p.public_key == peer.id && p.container == reply.container);
                     ui.push_id(&peer.id, |ui| {
-                        divider(ui);
+                        user_table_row(ui,selected,|ui| {
                         ui.allocate_ui_with_layout(vec2(ui.available_width(),40.), Layout::left_to_right(Align::Center), |ui| {
                             let width=(ui.available_width()-184.).max(80.);
                             ui.allocate_ui_with_layout(vec2(width,40.),Layout::top_down(Align::Min),|ui|{
@@ -1043,7 +1043,8 @@ impl Manager {
                                 } else {
                                     ui.add_enabled_ui(false, |ui| icon(ui,"Поделиться",muted())).inner.on_disabled_hover_text(lang("Нет локального ключа. Сначала пересоздайте конфигурацию.","No local key. Regenerate the configuration first."));
                                 }
-                                                            });
+                            });
+                        });
                         });
                     });
                 }

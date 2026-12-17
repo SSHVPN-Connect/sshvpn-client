@@ -111,143 +111,140 @@ fn access_row(
             "Нет записи в журнале"
         });
     let mut action = AccessAction::None;
-    crate::ui::divider(ui);
-    egui::Frame::NONE
-        .inner_margin(egui::Margin::symmetric(0, 7))
-        .show(ui, |ui| {
-            let width = ui.available_width();
-            ui.set_min_width(width);
-            let actions_width = 80.0;
-            let stacked = width < actions_width + 300.0;
-            let data_width = if stacked {
-                width
-            } else {
-                width - actions_width - 11.0
-            };
-            let (row, _) = ui.allocate_exact_size(egui::vec2(width, 49.0), egui::Sense::hover());
-            let first_width = (data_width - 12.0) * 0.51;
-            let column = |ui: &mut egui::Ui, x, width| {
-                ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(egui::Rect::from_min_size(
-                            row.min + egui::vec2(x, 3.0),
-                            egui::vec2(width, row.height()),
-                        ))
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                )
-            };
-            let mut recipient = column(ui, 0.0, first_width);
-            recipient
-                .add(egui::Label::new(egui::RichText::new(name).size(14.0).strong()).truncate())
-                .on_hover_text(&entry.user);
-            let status_color = if matches!(entry.state, invites::AccessState::Active) {
-                crate::ui::mint()
-            } else {
-                muted()
-            };
-            recipient.add(
+    crate::ui::user_table_row(ui, false, |ui| {
+        let width = ui.available_width();
+        ui.set_min_width(width);
+        let actions_width = 80.0;
+        let stacked = width < actions_width + 300.0;
+        let data_width = if stacked {
+            width
+        } else {
+            width - actions_width - 11.0
+        };
+        let (row, _) = ui.allocate_exact_size(egui::vec2(width, 49.0), egui::Sense::hover());
+        let first_width = (data_width - 12.0) * 0.51;
+        let column = |ui: &mut egui::Ui, x, width| {
+            ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(egui::Rect::from_min_size(
+                        row.min + egui::vec2(x, 3.0),
+                        egui::vec2(width, row.height()),
+                    ))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            )
+        };
+        let mut recipient = column(ui, 0.0, first_width);
+        recipient
+            .add(egui::Label::new(egui::RichText::new(name).size(14.0).strong()).truncate())
+            .on_hover_text(&entry.user);
+        let status_color = if matches!(entry.state, invites::AccessState::Active) {
+            crate::ui::mint()
+        } else {
+            muted()
+        };
+        recipient.add(
+            egui::Label::new(
+                egui::RichText::new(tr(status))
+                    .size(12.0)
+                    .color(status_color),
+            )
+            .truncate(),
+        );
+        let mut connection = column(ui, first_width + 12.0, data_width - first_width - 12.0);
+        connection.label(
+            egui::RichText::new(tr("Последний вход"))
+                .size(12.)
+                .color(muted()),
+        );
+        let display = if moscow.is_some() {
+            format!("{} {}", &last[..16], last[19..].trim())
+        } else {
+            tr(last).to_owned()
+        };
+        connection
+            .add(
                 egui::Label::new(
-                    egui::RichText::new(tr(status))
+                    egui::RichText::new(display)
+                        .monospace()
                         .size(12.0)
-                        .color(status_color),
+                        .color(muted()),
                 )
                 .truncate(),
-            );
-            let mut connection = column(ui, first_width + 12.0, data_width - first_width - 12.0);
-            connection.label(
-                egui::RichText::new(tr("Последний вход"))
-                    .size(12.)
-                    .color(muted()),
-            );
-            let display = if moscow.is_some() {
-                format!("{} {}", &last[..16], last[19..].trim())
-            } else {
-                tr(last).to_owned()
+            )
+            .on_hover_text(tr(last));
+        let mut actions = |ui: &mut egui::Ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let icon = |ui: &mut egui::Ui, label, glyph, color| {
+                let (rect, response) =
+                    crate::ui::icon_button(ui, label, color == crate::ui::error_color());
+                crate::ui::paint_action_icon(ui, rect.center(), glyph, color);
+                response
             };
-            connection
-                .add(
-                    egui::Label::new(
-                        egui::RichText::new(display)
-                            .monospace()
-                            .size(12.0)
-                            .color(muted()),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(tr(last));
-            let mut actions = |ui: &mut egui::Ui| {
+            if revoked {
+                let restore = ui
+                    .add_enabled_ui(entry.can_restore, |ui| {
+                        icon(ui, "Восстановить доступ", "Щит плюс", muted())
+                    })
+                    .inner;
+                if restore.clicked() {
+                    action = AccessAction::Ask(AccessChange::Restore);
+                } else if !entry.can_restore {
+                    restore.on_disabled_hover_text(tr(
+                        "Ключ не сохранился. Создайте новое приглашение.",
+                    ));
+                }
+            }
+            let glyph = if matches!(change, AccessChange::Revoke) {
+                "Щит минус"
+            } else {
+                "Удалить"
+            };
+            if icon(ui, action_label, glyph, crate::ui::error_color()).clicked() {
+                action = AccessAction::Ask(change);
+            }
+        };
+        if stacked {
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(&mut actions);
+        } else {
+            let buttons_width = if revoked { actions_width } else { 36.0 };
+            let mut buttons = column(ui, width - buttons_width, buttons_width);
+            buttons.add_space(3.5);
+            buttons.horizontal(&mut actions);
+        }
+        if let Some(change) = confirming {
+            let (question, label) = match change {
+                AccessChange::Revoke => ("Закрыть доступ этому пользователю?", "Отозвать"),
+                AccessChange::RemoveExpired => ("Удалить просроченное приглашение?", "Удалить"),
+                AccessChange::RemoveRevoked => (
+                    "Удалить запись пользователя без возможности восстановления?",
+                    "Удалить",
+                ),
+                AccessChange::Restore => {
+                    ("Восстановить доступ этому пользователю?", "Восстановить")
+                }
+            };
+            ui.add_space(4.0);
+            ui.separator();
+            ui.add_space(4.0);
+            ui.label(tr(question));
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                let icon = |ui: &mut egui::Ui, label, glyph, color| {
-                    let (rect, response) =
-                        crate::ui::icon_button(ui, label, color == crate::ui::error_color());
-                    crate::ui::paint_action_icon(ui, rect.center(), glyph, color);
-                    response
-                };
-                if revoked {
-                    let restore = ui
-                        .add_enabled_ui(entry.can_restore, |ui| {
-                            icon(ui, "Восстановить доступ", "Щит плюс", muted())
-                        })
-                        .inner;
-                    if restore.clicked() {
-                        action = AccessAction::Ask(AccessChange::Restore);
-                    } else if !entry.can_restore {
-                        restore.on_disabled_hover_text(tr(
-                            "Ключ не сохранился. Создайте новое приглашение.",
-                        ));
-                    }
-                }
-                let glyph = if matches!(change, AccessChange::Revoke) {
-                    "Щит минус"
+                let confirm = if matches!(change, AccessChange::Restore) {
+                    compact_pill(ui, label, 108.0, true)
                 } else {
-                    "Удалить"
+                    danger_pill(ui, label)
                 };
-                if icon(ui, action_label, glyph, crate::ui::error_color()).clicked() {
-                    action = AccessAction::Ask(change);
+                if confirm.clicked() {
+                    action = AccessAction::Confirm;
                 }
-            };
-            if stacked {
-                ui.add_space(2.0);
-                ui.horizontal_wrapped(&mut actions);
-            } else {
-                let buttons_width = if revoked { actions_width } else { 36.0 };
-                let mut buttons = column(ui, width - buttons_width, buttons_width);
-                buttons.add_space(3.5);
-                buttons.horizontal(&mut actions);
-            }
-            if let Some(change) = confirming {
-                let (question, label) = match change {
-                    AccessChange::Revoke => ("Закрыть доступ этому пользователю?", "Отозвать"),
-                    AccessChange::RemoveExpired => ("Удалить просроченное приглашение?", "Удалить"),
-                    AccessChange::RemoveRevoked => (
-                        "Удалить запись пользователя без возможности восстановления?",
-                        "Удалить",
-                    ),
-                    AccessChange::Restore => {
-                        ("Восстановить доступ этому пользователю?", "Восстановить")
-                    }
-                };
-                ui.add_space(4.0);
-                ui.separator();
-                ui.add_space(4.0);
-                ui.label(tr(question));
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let confirm = if matches!(change, AccessChange::Restore) {
-                        compact_pill(ui, label, 108.0, true)
-                    } else {
-                        danger_pill(ui, label)
-                    };
-                    if confirm.clicked() {
-                        action = AccessAction::Confirm;
-                    }
-                    if compact_pill(ui, "Отмена", 90.0, false).clicked() {
-                        action = AccessAction::Cancel;
-                    }
-                });
-            }
-        });
+                if compact_pill(ui, "Отмена", 90.0, false).clicked() {
+                    action = AccessAction::Cancel;
+                }
+            });
+        }
+    });
     action
 }
 

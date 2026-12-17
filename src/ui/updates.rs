@@ -50,39 +50,50 @@ impl Desktop {
                 });
                 ui.add_space(10.0);
                 surface(rail(), 10, 11).show(ui, |ui| {
-                    egui::Grid::new("update-versions")
-                        .min_col_width(0.0)
-                        .spacing([12.0, 4.0])
-                        .show(ui, |ui| {
-                            let width = ((ui.available_width() - 52.0) * 0.5).max(95.0);
-                            for label in ["Текущая версия", "", "Новая версия"]
-                            {
-                                if label.is_empty() {
-                                    ui.allocate_space(vec2(18.0, 1.0));
-                                } else {
-                                    ui.allocate_ui(vec2(width, 0.0), |ui| {
-                                        ui.label(
-                                            RichText::new(tr(label)).size(11.0).color(muted()),
-                                        );
-                                    });
-                                }
-                            }
-                            ui.end_row();
-                            ui.label(
-                                RichText::new(env!("CARGO_PKG_VERSION"))
-                                    .monospace()
-                                    .size(15.0),
-                            );
-                            ui.label(RichText::new("→").color(muted()));
-                            ui.label(
-                                RichText::new(version.trim_start_matches('v'))
-                                    .monospace()
-                                    .size(15.0)
-                                    .strong()
-                                    .color(mint()),
-                            );
-                            ui.end_row();
-                        });
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::hover());
+                    let painter = ui.painter();
+                    for (left, title, version, color) in [
+                        (
+                            true,
+                            "Текущая версия",
+                            env!("CARGO_PKG_VERSION"),
+                            text_color(),
+                        ),
+                        (
+                            false,
+                            "Новая версия",
+                            version.trim_start_matches('v'),
+                            mint(),
+                        ),
+                    ] {
+                        let x = if left {
+                            rect.left()
+                        } else {
+                            rect.center().x + 24.
+                        };
+                        painter.text(
+                            pos2(x, rect.top() + 2.),
+                            Align2::LEFT_TOP,
+                            tr(title),
+                            FontId::proportional(12.),
+                            muted(),
+                        );
+                        painter.text(
+                            pos2(x, rect.bottom() - 2.),
+                            Align2::LEFT_BOTTOM,
+                            version,
+                            FontId::monospace(16.),
+                            color,
+                        );
+                    }
+                    painter.text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        "→",
+                        FontId::proportional(18.),
+                        muted(),
+                    );
                 });
                 ui.add_space(12.0);
                 if !self.release_notes.trim().is_empty() {

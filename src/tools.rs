@@ -800,23 +800,10 @@ impl Tools {
                 }
                 if !self.scores.is_empty(){
                     ui.add_space(8.);
-                    egui::ScrollArea::horizontal().id_salt("zap-table").show(ui,|ui|{
-                        egui::Grid::new("strategy-grid").striped(true).spacing(vec2(12.,6.)).show(ui,|ui|{
-                            ui.strong(lang("Стратегия","Strategy"));ui.strong("Discord API");ui.strong("YouTube HTTPS");ui.end_row();
-                            for score in &self.scores{
-                                let active=self.setup.names.get(self.setup.index)==Some(&score.name);
-                                let label=RichText::new(&score.name).size(13.).color(if active{accent()}else{text_color()});
-                                if ui.add_enabled(!busy,egui::Button::new(label).corner_radius(7).fill(if active{hover_color()}else{Color32::TRANSPARENT}).min_size(vec2(0.,28.))).clicked(){
-                                    if let Some(i)=self.setup.names.iter().position(|v|v==&score.name){self.setup.index=i;action=Some("Apply")}
-                                }
-                                for (discord,ms,reason) in [(true,score.discord,&score.discord_error),(false,score.youtube,&score.youtube_error)]{
-                                    let gain=controls(&self.scores).is_some_and(|(a,b)|if discord{a.discord==0 && b.discord==0}else{a.youtube==0 && b.youtube==0});
-                                    ui.colored_label(if ms==0{error_color()}else if gain{mint()}else{muted()},outcome(ms,reason)).on_hover_text(reason);
-                                }
-                                ui.end_row();
-                            }
-                        });
-                    });
+                    if let Some(i)=strategy_table(ui,&self.scores,&self.setup,busy){
+                        self.setup.index=i;
+                        action=Some("Apply");
+                    }
                 }
             });
         }
@@ -1045,62 +1032,129 @@ impl Tools {
                     },
                     format!("{summary} · OK {ok}/{}", r.rows.len()),
                 );
-                egui::ScrollArea::horizontal().show(ui, |ui| {
-                    egui::Grid::new("report")
-                        .striped(true)
-                        .spacing(vec2(12., 8.))
-                        .show(ui, |ui| {
-                            for title in [
-                                lang("Сайт", "Site"),
-                                "DNS",
-                                "TCP",
-                                "TLS",
-                                "HTTP",
-                                lang("Результат", "Result"),
-                            ] {
-                                ui.strong(title);
-                            }
-                            ui.end_row();
-                            for row in &r.rows {
-                                let site = row["name"].as_str().unwrap_or("?");
-                                ui.add_sized([145., 20.], egui::Label::new(site).truncate())
-                                    .on_hover_text(row["url"].as_str().unwrap_or(site));
-                                ui.label(if row["sys_ip"].is_string() {
-                                    "OK"
-                                } else {
-                                    "—"
-                                });
-                                for key in ["tcp_time_ms", "tls_time_ms"] {
-                                    ui.label(
-                                        row[key]
-                                            .as_f64()
-                                            .map(|n| format!("{n:.0} {}", tr("мс")))
-                                            .unwrap_or_else(|| "—".into()),
-                                    );
-                                }
-                                ui.label(
-                                    row["status_code"]
-                                        .as_u64()
-                                        .map(|n| n.to_string())
-                                        .unwrap_or_else(|| "—".into()),
-                                );
-                                let verdict = row["verdict"].as_str().unwrap_or("?");
-                                ui.colored_label(
-                                    if verdict == "OK" {
-                                        mint()
-                                    } else {
-                                        error_color()
-                                    },
-                                    verdict,
-                                )
-                                .on_hover_text(row["confidence"].as_str().unwrap_or(""));
-                                ui.end_row();
-                            }
-                        });
-                });
+                report_table(ui, r);
             });
         }
     }
+}
+
+#[cfg(windows)]
+fn strategy_table(ui: &mut Ui, scores: &[Score], setup: &Setup, busy: bool) -> Option<usize> {
+    let mut selected = None;
+    data_table(
+        ui,
+        "zap-table",
+        [
+            lang("Стратегия", "Strategy"),
+            "Discord API",
+            "YouTube HTTPS",
+        ],
+        [154., 138., 138.],
+        |ui, widths| {
+            for score in scores {
+                let idx = setup.names.iter().position(|v| v == &score.name);
+                let active = idx == Some(setup.index);
+                let enabled = !busy && idx.is_some();
+                let (mut cells, response) = Cells::start(ui, widths, active, enabled);
+                if enabled
+                    && response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                {
+                    selected = idx;
+                }
+                cells.cell(
+                    ui,
+                    &score.name,
+                    if active { accent() } else { text_color() },
+                    false,
+                    "",
+                );
+                for (discord, ms, reason) in [
+                    (true, score.discord, &score.discord_error),
+                    (false, score.youtube, &score.youtube_error),
+                ] {
+                    let gain = controls(scores).is_some_and(|(a, b)| {
+                        if discord {
+                            a.discord == 0 && b.discord == 0
+                        } else {
+                            a.youtube == 0 && b.youtube == 0
+                        }
+                    });
+                    let color = if ms == 0 {
+                        error_color()
+                    } else if gain {
+                        mint()
+                    } else {
+                        text_color()
+                    };
+                    cells.cell(ui, &outcome(ms, reason), color, ms == 0, reason);
+                }
+            }
+        },
+    );
+    selected
+}
+
+fn report_table(ui: &mut Ui, r: &SiteReport) {
+    data_table(
+        ui,
+        "network-report",
+        [
+            lang("Сайт", "Site"),
+            "DNS",
+            "TCP",
+            "TLS",
+            "HTTP",
+            lang("Результат", "Result"),
+        ],
+        [97., 42., 62., 62., 49., 104.],
+        |ui, widths| {
+            for item in &r.rows {
+                let (mut cells, _) = Cells::start(ui, widths, false, false);
+                let site = item["name"].as_str().unwrap_or("?");
+                cells.cell(
+                    ui,
+                    site,
+                    text_color(),
+                    false,
+                    item["url"].as_str().unwrap_or(""),
+                );
+                let ip = item["sys_ip"].as_str();
+                cells.cell(
+                    ui,
+                    if ip.is_some() { "OK" } else { "—" },
+                    if ip.is_some() { mint() } else { muted() },
+                    false,
+                    ip.unwrap_or(""),
+                );
+                for key in ["tcp_time_ms", "tls_time_ms"] {
+                    let time = item[key]
+                        .as_f64()
+                        .map(|n| format!("{n:.0} {}", tr("мс")))
+                        .unwrap_or_else(|| "—".into());
+                    cells.cell(ui, &time, muted(), false, "");
+                }
+                let code = item["status_code"]
+                    .as_u64()
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "—".into());
+                cells.cell(ui, &code, text_color(), false, "");
+                let verdict = item["verdict"].as_str().unwrap_or("?");
+                cells.cell(
+                    ui,
+                    verdict,
+                    if verdict == "OK" {
+                        mint()
+                    } else {
+                        error_color()
+                    },
+                    true,
+                    item["confidence"].as_str().unwrap_or(""),
+                );
+            }
+        },
+    );
 }
 
 #[cfg(test)]
