@@ -1,10 +1,10 @@
-use crate::CommandExt;
 use crate::profiles::Ipv4Prefix;
 use crate::tunnel::system_program;
+use crate::CommandExt;
 use std::fs;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::io::Write;
 use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -172,7 +172,9 @@ fn download(url: &str, timeout: &str, cancel: &AtomicBool) -> Result<Vec<u8>, St
             url,
         ])
         .stdin(Stdio::null())
-        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|error| error.to_string())?;
     let result = crate::vpn::bounded_output(child, Duration::from_secs(125), cancel)?;
     if !result.status.success() {
@@ -241,8 +243,20 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("ru-ipv4.cidr");
         fs::write(&path, "203.0.113.0/24").unwrap();
-        fs::File::options().write(true).open(path).unwrap().set_modified(SystemTime::now() - REFRESH_AFTER).unwrap();
-        let data = load_with(directory.path(), |url, _| if url == SOURCE { Err("timeout".into()) } else { Ok(b"192.0.2.0/24".to_vec()) }).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - REFRESH_AFTER)
+            .unwrap();
+        let data = load_with(directory.path(), |url, _| {
+            if url == SOURCE {
+                Err("timeout".into())
+            } else {
+                Ok(b"192.0.2.0/24".to_vec())
+            }
+        })
+        .unwrap();
         assert!(data.from_ipdeny);
     }
 
@@ -251,7 +265,9 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let calls = std::cell::RefCell::new(Vec::new());
         let ranges = load_with(directory.path(), |url, timeout| {
-            calls.borrow_mut().push((url.to_owned(), timeout.to_owned()));
+            calls
+                .borrow_mut()
+                .push((url.to_owned(), timeout.to_owned()));
             if url == SOURCE {
                 Err("timeout".into())
             } else {
@@ -268,8 +284,10 @@ mod tests {
             ]
         );
         assert!(!directory.path().join("ru-ipv4.cidr").exists());
-        assert!(load_with(directory.path(), |_, _| panic!("fresh cache must be used"))
-            .unwrap()
-            .from_ipdeny);
+        assert!(
+            load_with(directory.path(), |_, _| panic!("fresh cache must be used"))
+                .unwrap()
+                .from_ipdeny
+        );
     }
 }

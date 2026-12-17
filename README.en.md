@@ -18,7 +18,7 @@ SSH Tunnel is a client for Windows x64 and Apple Silicon Macs (experimental) for
 | --- | --- | --- |
 | SSH (VPN) | Route IPv4 traffic for the computer or selected networks through your server | An SSH server with SSH Tunnel components or an invitation from its owner |
 | SOCKS5 | Connect a proxy-aware app such as a browser through a local proxy | An SSH server with TCP forwarding enabled or an invitation |
-| AmneziaWG (AWG) | Connect using an existing configuration | A `.conf` file, configuration text, or a `vpn://` link containing a single ready-to-use AWG configuration |
+| AmneziaWG (AWG) | Deploy a server or import a profile | Root SSH access for setup, a `.conf` file, configuration text, or a `vpn://` link |
 | VLESS | Connect to one node or switch between nodes in a subscription | A `vless://` link or an HTTPS subscription URL containing VLESS nodes |
 
 ## Profiles
@@ -26,6 +26,19 @@ SSH Tunnel is a client for Windows x64 and Apple Silicon Macs (experimental) for
 You can expand several profile groups in the sidebar. A crown marks profiles that can manage a server. Browsing another profile keeps your current connection active. Connecting to a new profile disconnects the previous one and displays a notification.
 
 On Windows, closing the window minimizes the client to the system tray. Choose **Exit** from the tray menu to disconnect and quit. The client checks for updates at startup and keeps profiles across upgrades.
+
+## Self-hosted VLESS
+
+Open **New profile → VLESS → Self-hosted**. Enter a profile name, a Linux server address and root SSH credentials (password or key). Python 3 and Docker are required. On systems with apt and systemd the app can install docker.io. Allow inbound TCP traffic on the selected port (443 by default) in your firewall and hosting provider settings.
+
+| Transport | Required settings |
+|---|---|
+| TCP + REALITY + Vision, XHTTP + REALITY, gRPC + REALITY | A separate domain serving TLS 1.3 and HTTP/2 on port 443, reachable from the server. |
+| XHTTP + TLS, WebSocket + TLS, HTTPUpgrade + TLS | A valid certificate domain, OpenSSL and existing `fullchain.pem` and `privkey.pem` files in `/etc/letsencrypt/live/<domain>/`. Manage issuance and renewal separately. |
+
+Choose **Set up VLESS**. The app creates an Xray container and saves a connection profile without the root password. Each port has one access identity. Repeating setup with the same port, transport and domain returns the same credentials. Choose another free port for a different configuration.
+
+The container is named `ssh-tunnel-vless-<port>`. The directory `/var/lib/ssh-tunnel-vless/<port>/` contains secrets. Removing the local profile leaves the server container and access active.
 
 ## VLESS subscriptions
 
@@ -64,9 +77,19 @@ The **22** menu bar icon shows the active profile and server. Expand a subscript
 
 The [macOS client](macos/README.md) includes a system network service and stores the profile encryption key in Keychain. The package lacks a Developer ID Installer signature and Apple notarization.
 
+## Self-hosted AmneziaWG
+
+Choose **New profile → AWG → Self-hosted**, enter a device name, Linux server address and root SSH credentials (port 22), then select **Set up AWG**. The server needs Python 3, Docker and `/dev/net/tun`. On apt-based systems with systemd the wizard can install `docker.io`. Allow the UDP port shown in the AWG endpoint through any cloud firewall.
+
+The wizard saves an SSH owner profile and an AWG device profile. Use **Users → Manage** in the device profile or **Connection → AmneziaWG → Manage** in the owner profile to create, rename or revoke peers. The wizard prefers a running `amnezia-awg2` container over `amnezia-awg`. Select a container in the manager when both are installed.
+
+To regenerate a configuration, click the key icon in the user row and confirm. The name and IP stay the same. The old configuration stops working. Copy the new `.conf` from the same row and send it to the device owner over a secure channel.
+
+Create one profile per device. **Copy .conf** includes the private key, so share it only with its recipient. Deleting a local profile and revoking server access are separate actions.
+
 ## Roadmap
 
-- [ ] Self-hosted AmneziaWG (AWG) deployment
+- [x] Self-hosted AmneziaWG (AWG) deployment
 - [ ] Self-hosted VLESS deployment
 - [ ] Integration with awg-router
 

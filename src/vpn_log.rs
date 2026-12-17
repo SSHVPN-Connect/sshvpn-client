@@ -27,11 +27,15 @@ impl Log {
     fn write(self, action: &str, details: std::fmt::Arguments<'_>) {
         // The service runs as SYSTEM. Only emit timings here, never profile data.
         let (directory, stem) = if self.1 {
-            let Ok(exe) = std::env::current_exe() else { return };
+            let Ok(exe) = std::env::current_exe() else {
+                return;
+            };
             let Some(parent) = exe.parent() else { return };
             (parent.to_owned(), "vpn-service-timing")
         } else {
-            let Ok(directory) = crate::profiles::Profiles::directory() else { return };
+            let Ok(directory) = crate::profiles::Profiles::directory() else {
+                return;
+            };
             (directory, "vpn-diagnostics")
         };
         let Ok(_lock) = FILE_LOCK.lock() else { return };

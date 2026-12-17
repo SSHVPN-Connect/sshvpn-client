@@ -64,6 +64,7 @@ Source: "{#PayloadDir}\libcronet.dll"; DestDir: "{app}"; Flags: ignoreversion sk
 Source: "{#PayloadDir}\SING-BOX-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "sing-box-source.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\Twemoji-LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\assets\phosphor\LICENSE"; DestDir: "{app}\licenses"; DestName: "Phosphor-LICENSE.txt"; Flags: ignoreversion
 Source: "..\assets\fonts\Inter-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\assets\fonts\IBMPlexMono-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 

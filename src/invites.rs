@@ -1,7 +1,7 @@
-use crate::CommandExt;
 use crate::profiles::{Authentication, Mode, SavedProfile};
 use crate::tunnel::{pin_host, ssh_command_policy, ssh_error, system_program, Profile};
 use crate::tunnel_job::TunnelJob;
+use crate::CommandExt;
 use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce,
@@ -15,7 +15,6 @@ use serde_json::{json, Value};
 use std::{
     fs,
     io::{Read, Write},
-
     path::Path,
     process::{Command, Stdio},
 };
@@ -29,8 +28,7 @@ const VPN_MISSING: &str = "[ ! -x /usr/local/libexec/ssh-tunnel-vpn ]";
 const INVITATIONS_MISSING: &str = "[ ! -x /usr/local/libexec/ssh-tunnel-invite ]";
 const VPN_REQUIRED: &str = r#"[ ! -x /usr/local/libexec/ssh-tunnel-vpn ] || [ ! -f /var/lib/ssh-tunnel-vpn/installed-v3 ] || [ "$(cat /proc/sys/net/ipv4/ip_forward)" != 1 ]"#;
 const INVITATIONS_REQUIRED: &str = r#"[ ! -x /usr/local/libexec/ssh-tunnel-invite ] || [ ! -x /usr/local/libexec/ssh-tunnel-invite-session ] || [ ! -d /var/lib/ssh-tunnel-invites/records ] || [ ! -f /var/lib/ssh-tunnel-invites/installed-v8 ] || [ ! -r /etc/ssh/ssh-tunnel-invites.conf ] || [ ! -r /etc/sudoers.d/ssh-tunnel-invites ] || ! grep -Fxq 'Include /etc/ssh/ssh-tunnel-invites.conf' /etc/ssh/sshd_config"#;
-pub(crate) const UPDATE_REQUIRED: &str =
-    "Серверу требуется настройка или обновление.";
+pub(crate) const UPDATE_REQUIRED: &str = "Серверу требуется настройка или обновление.";
 
 #[derive(Serialize, Deserialize)]
 struct Ticket {
@@ -185,10 +183,15 @@ fn generate(path: &Path) -> Result<String, String> {
     Ok(key)
 }
 
-#[cfg(target_os="macos")]
-fn write_bootstrap_key(path:&Path,key:&[u8])->std::io::Result<()>{
+#[cfg(target_os = "macos")]
+fn write_bootstrap_key(path: &Path, key: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
-    fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(path)?.write_all(key)
+    fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)?
+        .write_all(key)
 }
 #[cfg(windows)]
 fn write_bootstrap_key(path: &Path, key: &[u8]) -> std::io::Result<()> {
@@ -225,7 +228,11 @@ fn write_bootstrap_key(path: &Path, key: &[u8]) -> std::io::Result<()> {
         sid: [u8; SECURITY_MAX_SID_SIZE as usize],
     }
 
-    let path = path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let path = path
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect::<Vec<_>>();
     // Create the key with a protected ACL before any secret bytes reach the filesystem.
     let mut file = unsafe {
         let mut token = null_mut();
@@ -244,13 +251,15 @@ fn write_bootstrap_key(path: &Path, key: &[u8]) -> std::io::Result<()> {
             (&mut account as *mut TokenUserBuffer).cast(),
             size_of_val(&account) as u32,
             &mut needed,
-        ) == 0 {
+        ) == 0
+        {
             return Err(io::Error::last_os_error());
         }
         let sid = account.user.User.Sid;
         // SidStart is the first DWORD of the variable-length SID.
         const ACL_BYTES: usize = size_of::<ACL>() + size_of::<ACCESS_ALLOWED_ACE>()
-            - size_of::<u32>() + SECURITY_MAX_SID_SIZE as usize;
+            - size_of::<u32>()
+            + SECURITY_MAX_SID_SIZE as usize;
         let mut acl = [0u32; ACL_BYTES / size_of::<u32>()];
         let acl = acl.as_mut_ptr().cast::<ACL>();
         let mut descriptor = SECURITY_DESCRIPTOR::default();
@@ -292,7 +301,8 @@ fn write_bootstrap_key(path: &Path, key: &[u8]) -> std::io::Result<()> {
             &mut volume_flags,
             null_mut(),
             0,
-        ) == 0 {
+        ) == 0
+        {
             return Err(io::Error::last_os_error());
         }
         if volume_flags & FILE_PERSISTENT_ACLS == 0 {
@@ -324,7 +334,7 @@ fn request<T: DeserializeOwned>(
     )
 }
 
-fn exchange<T: DeserializeOwned>(
+pub(crate) fn exchange<T: DeserializeOwned>(
     profile: &Profile,
     password_auth: bool,
     secret: String,
@@ -373,10 +383,7 @@ fn exchange<T: DeserializeOwned>(
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
     if !status.success() {
-        return Err(ssh_error(
-            &mut diagnostics,
-            format!("SSH invitation failed: {status}"),
-        ));
+        return Err(ssh_error(&mut diagnostics, format!("SSH: {status}")));
     }
     if let Some(writer) = writer {
         writer
@@ -388,24 +395,37 @@ fn exchange<T: DeserializeOwned>(
         .join()
         .map_err(|_| "Не удалось прочитать ответ SSH.")?
         .map_err(|error| error.to_string())?;
-    serde_json::from_slice(&data).map_err(|_| "Сервер вернул неверный ответ приглашения.".into())
+    serde_json::from_slice(&data).map_err(|_| "Сервер вернул неверный ответ SSH.".into())
 }
 
-pub(crate) fn check_network(profile:&SavedProfile,secret:String,archive:&Path)->Result<Value,String>{
-    if profile.connection.user!="root" || !matches!(profile.mode,Mode::SystemVpn|Mode::Socks5) {
-        return Err("Root SSH profile required.".into())
+pub(crate) fn check_network(
+    profile: &SavedProfile,
+    secret: String,
+    archive: &Path,
+) -> Result<Value, String> {
+    if profile.connection.user != "root" || !matches!(profile.mode, Mode::SystemVpn | Mode::Socks5)
+    {
+        return Err("Root SSH profile required.".into());
     }
-    let bytes=fs::read(archive).map_err(|e|e.to_string())?;
-    let payload=STANDARD.encode(bytes);
-    let command=r#"python3 -I -B -c 'import sys,io,base64,zipfile,tempfile,runpy
+    let bytes = fs::read(archive).map_err(|e| e.to_string())?;
+    let payload = STANDARD.encode(bytes);
+    let command = r#"python3 -I -B -c 'import sys,io,base64,zipfile,tempfile,runpy
 assert sys.version_info>=(3,10)
 with tempfile.TemporaryDirectory() as d:
     zipfile.ZipFile(io.BytesIO(base64.b64decode(sys.stdin.buffer.read()))).extractall(d)
     sys.path.insert(0,d)
     sys.argv=["rkn-check","--json","--no-self-info","--workers","8","--timeout","4"]
     runpy.run_module("rkn_checker",run_name="__main__")'"#;
-    exchange(&profile.connection,profile.authentication==Authentication::Password,secret,
-        command,&payload,150,true).map_err(|_|"SSH: проверьте доступ и Python 3.10+ на сервере.".into())
+    exchange(
+        &profile.connection,
+        profile.authentication == Authentication::Password,
+        secret,
+        command,
+        &payload,
+        150,
+        true,
+    )
+    .map_err(|_| "SSH: проверьте доступ и Python 3.10+ на сервере.".into())
 }
 
 pub fn issue(profile: SavedProfile, secret: String, name: String) -> Result<String, String> {
@@ -413,7 +433,11 @@ pub fn issue(profile: SavedProfile, secret: String, name: String) -> Result<Stri
         return Err("Для выдачи приглашений нужен профиль SSH с пользователем root.".into());
     }
     // Keep the encrypted invitation within the existing format's payload limit.
-    if serde_json::to_string(&profile.name).map_err(|error| error.to_string())?.len() > 2048 {
+    if serde_json::to_string(&profile.name)
+        .map_err(|error| error.to_string())?
+        .len()
+        > 2048
+    {
         return Err("Название профиля слишком длинное для приглашения.".into());
     }
     let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -593,7 +617,8 @@ pub fn list(profile: &SavedProfile, secret: String) -> Result<Vec<AccessEntry>, 
     if response.as_str() == Some("setup-required") {
         return Err(UPDATE_REQUIRED.into());
     }
-    serde_json::from_value(response).map_err(|_| "Сервер вернул неверный список приглашений.".into())
+    serde_json::from_value(response)
+        .map_err(|_| "Сервер вернул неверный список приглашений.".into())
 }
 
 fn setup_installer(update: bool) -> (String, String) {

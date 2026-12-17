@@ -187,11 +187,13 @@ impl Picker {
         ui.add_space(8.0);
         let mut refresh = false;
         ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .desired_width(168.0)
-                    .hint_text("Поиск по имени или пути"),
-            );
+            ui.allocate_ui(egui::vec2(198., 40.), |ui| {
+                crate::ui::text_input(
+                    ui,
+                    egui::TextEdit::singleline(&mut self.search)
+                        .hint_text("Поиск по имени или пути"),
+                )
+            });
             ui.checkbox(&mut self.all_processes, "Все процессы");
             refresh = ui
                 .add_enabled_ui(self.worker.is_none(), |ui| {
@@ -207,9 +209,6 @@ impl Picker {
             ui.spinner();
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
-        if let Some(error) = &self.error {
-            ui.label(error);
-        }
         let Some(selection) = &mut self.selection else {
             return;
         };
@@ -223,7 +222,7 @@ impl Picker {
                     (row.has_window || self.all_processes) && row.searchable.contains(&search)
                 }) {
                     matched = true;
-                    crate::ui::surface(crate::ui::background(), 12, 8).show(ui, |ui| {
+                    crate::ui::surface(crate::ui::rail(), 9, 8).show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
                             if let Some(icon) = &row.icon {

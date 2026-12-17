@@ -245,7 +245,11 @@ impl Channel {
         // Once submitted, let setup finish and pass the live channel to the
         // disconnect worker so cancellation also waits for route cleanup.
         channel.send(&payload).map_err(|error| error.to_string())?;
-        let cancellation = if matches!(request, ServiceRequest::Awg(_) | ServiceRequest::Vless(_)) { cancelled } else { &STOP };
+        let cancellation = if matches!(request, ServiceRequest::Awg(_) | ServiceRequest::Vless(_)) {
+            cancelled
+        } else {
+            &STOP
+        };
         let status = channel
             .wait(4096, Duration::from_secs(60), cancellation)
             .map_err(|error| error.to_string())?;
@@ -317,7 +321,7 @@ impl Channel {
         if status == b"ok" {
             Ok(())
         } else {
-            Err(String::from_utf8_lossy(&status).into_owned())
+            Err(String::from_utf8_lossy(status).into_owned())
         }
     }
 }
@@ -495,18 +499,32 @@ fn serve_connection(channel: &mut Channel, driver: &wintun::Wintun, adapters: &A
         let request = match request {
             ServiceRequest::System(request) => request,
             ServiceRequest::Vless(config) => {
-                let settings=crate::vless::service_configuration(&config.config,&config.routes,config.split)?;
-                let mut engine=crate::app_tunnel::Engine::launch(settings)?;
-                let result=(|| {
-                    let start=Instant::now();
-                    let mut ready=false;
-                    while !STOP.load(Ordering::Acquire) && client_session==unsafe{WTSGetActiveConsoleSessionId()} {
-                        if channel.receive(0).map_err(|e|e.to_string())?.is_some(){break}
-                        if engine.poll().map_err(|_|"VLESS: ошибка запуска sing-box.")? && !ready {
-                            channel.send(b"ok").map_err(|e|e.to_string())?;
-                            ready=true;
+                let settings = crate::vless::service_configuration(
+                    &config.config,
+                    &config.routes,
+                    config.split,
+                )?;
+                let mut engine = crate::app_tunnel::Engine::launch(settings)?;
+                let result = (|| {
+                    let start = Instant::now();
+                    let mut ready = false;
+                    while !STOP.load(Ordering::Acquire)
+                        && client_session == unsafe { WTSGetActiveConsoleSessionId() }
+                    {
+                        if channel.receive(0).map_err(|e| e.to_string())?.is_some() {
+                            break;
                         }
-                        if !ready && start.elapsed()>Duration::from_secs(30){return Err("VLESS: ошибка запуска sing-box.".into())}
+                        if engine
+                            .poll()
+                            .map_err(|_| "VLESS: ошибка запуска sing-box.")?
+                            && !ready
+                        {
+                            channel.send(b"ok").map_err(|e| e.to_string())?;
+                            ready = true;
+                        }
+                        if !ready && start.elapsed() > Duration::from_secs(30) {
+                            return Err("VLESS: ошибка запуска sing-box.".into());
+                        }
                         std::thread::sleep(Duration::from_millis(30));
                     }
                     Ok(())
@@ -515,9 +533,15 @@ fn serve_connection(channel: &mut Channel, driver: &wintun::Wintun, adapters: &A
             }
             ServiceRequest::Awg(config) => {
                 return crate::awg::serve(config, |ready| {
-                    if STOP.load(Ordering::Acquire) || client_session != unsafe { WTSGetActiveConsoleSessionId() }
-                        || channel.receive(0).map_err(|e|e.to_string())?.is_some() {return Ok(false);}
-                    if ready {channel.send(b"ok").map_err(|e|e.to_string())?;}
+                    if STOP.load(Ordering::Acquire)
+                        || client_session != unsafe { WTSGetActiveConsoleSessionId() }
+                        || channel.receive(0).map_err(|e| e.to_string())?.is_some()
+                    {
+                        return Ok(false);
+                    }
+                    if ready {
+                        channel.send(b"ok").map_err(|e| e.to_string())?;
+                    }
                     Ok(true)
                 });
             }
@@ -535,12 +559,14 @@ fn serve_connection(channel: &mut Channel, driver: &wintun::Wintun, adapters: &A
         let network = WindowsTunnel::start(
             driver,
             adapters,
-            request.id,
-            &request.name,
-            request.server,
-            request.address,
-            split.as_deref(),
-            request.filtered.as_deref(),
+            crate::vpn::AdapterConfig {
+                adapter_id: request.id,
+                profile_name: &request.name,
+                ip: request.server,
+                client_address: request.address,
+                split: split.as_deref(),
+                prefixes: request.filtered.as_deref(),
+            },
             &STOP,
             log,
         )?;
@@ -549,7 +575,10 @@ fn serve_connection(channel: &mut Channel, driver: &wintun::Wintun, adapters: &A
             .and_then(|()| pump(channel, &network, client_session));
         let cleanup = network.stop(adapters, log);
         if let Some(id) = request.id {
-            let _ = log.step("release_adapter", || Ok::<_, String>(drop(adapters.remove(id))));
+            let _ = log.step("release_adapter", || {
+                drop(adapters.remove(id));
+                Ok::<_, String>(())
+            });
         }
         relay.map_err(|error| error.to_string()).and(cleanup)
     })();
@@ -854,8 +883,13 @@ mod tests {
             .open(&name)
             .unwrap();
         assert!(server.accept());
-        let client = Channel { file: second_client };
-        assert!(client.finish_stop(Duration::ZERO).unwrap_err().contains("не подтвердила"));
+        let client = Channel {
+            file: second_client,
+        };
+        assert!(client
+            .finish_stop(Duration::ZERO)
+            .unwrap_err()
+            .contains("не подтвердила"));
     }
 
     fn request() -> Request {

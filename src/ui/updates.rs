@@ -1,0 +1,204 @@
+use super::*;
+impl Desktop {
+    pub(super) fn check_for_update(&mut self, automatic: bool) {
+        self.update = Some(UpdateJob::Check {
+            automatic,
+            worker: thread::spawn(crate::updater::check),
+        });
+    }
+
+    pub(super) fn update_block_reason(&self) -> Option<&'static str> {
+        if (cfg!(windows) && self.client.tunnel.is_some())
+            || self.client.disconnecting.is_some()
+            || self.pending_switch.is_some()
+        {
+            return Some("Отключите туннель перед обновлением.");
+        }
+        if self.client.dirty()
+            || self.new_profile_editor.is_some()
+            || self
+                .routing
+                .as_ref()
+                .is_some_and(|routing| routing != &self.client.draft.ipv4_routing)
+        {
+            return Some("Сохраните правки профиля перед обновлением.");
+        }
+        None
+    }
+
+    pub(super) fn update_dialog(&mut self, ctx: &egui::Context) {
+        let Some(version) = self.available_update.as_ref() else {
+            return;
+        };
+        let downloading = matches!(self.update, Some(UpdateJob::Download(..)));
+        let blocked = self.update_block_reason();
+        let dialog = egui::Modal::new(egui::Id::new("available_update"))
+            .frame(dialog_frame())
+            .show(ctx, |ui| {
+                ui.set_width(386.0);
+                action_row(ui, |ui| {
+                    let (mark, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+                    ui.painter().rect(
+                        mark,
+                        10,
+                        row(),
+                        Stroke::new(1.0_f32, border()),
+                        StrokeKind::Inside,
+                    );
+                    paint_action_icon(ui, mark.center(), "Обновить", mint());
+                    ui.heading(RichText::new(tr("Доступно обновление")).size(19.0).strong());
+                });
+                ui.add_space(10.0);
+                surface(rail(), 10, 11).show(ui, |ui| {
+                    egui::Grid::new("update-versions")
+                        .min_col_width(0.0)
+                        .spacing([12.0, 4.0])
+                        .show(ui, |ui| {
+                            let width = ((ui.available_width() - 52.0) * 0.5).max(95.0);
+                            for label in ["Текущая версия", "", "Новая версия"]
+                            {
+                                if label.is_empty() {
+                                    ui.allocate_space(vec2(18.0, 1.0));
+                                } else {
+                                    ui.allocate_ui(vec2(width, 0.0), |ui| {
+                                        ui.label(
+                                            RichText::new(tr(label)).size(11.0).color(muted()),
+                                        );
+                                    });
+                                }
+                            }
+                            ui.end_row();
+                            ui.label(
+                                RichText::new(env!("CARGO_PKG_VERSION"))
+                                    .monospace()
+                                    .size(15.0),
+                            );
+                            ui.label(RichText::new("→").color(muted()));
+                            ui.label(
+                                RichText::new(version.trim_start_matches('v'))
+                                    .monospace()
+                                    .size(15.0)
+                                    .strong()
+                                    .color(mint()),
+                            );
+                            ui.end_row();
+                        });
+                });
+                ui.add_space(12.0);
+                if !self.release_notes.trim().is_empty() {
+                    egui::ScrollArea::vertical()
+                        .max_height(125.0)
+                        .show(ui, |ui| {
+                            ui.label(&self.release_notes);
+                        });
+                    ui.add_space(8.0);
+                }
+                #[cfg(target_os = "macos")]
+                if self.client.tunnel.is_some() {
+                    ui.label(tr("Перед установкой VPN отключится."));
+                }
+                if let Some(UpdateJob::Download(_, status)) = &self.update {
+                    let progress = *status.lock().unwrap();
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        if progress.verifying {
+                            ui.label(tr("Проверяем SHA-256…"));
+                        } else if progress.attempt == 0 {
+                            ui.label(tr("Проверяем релиз…"));
+                        } else {
+                            let source = if progress.api { "GitHub API" } else { "GitHub" };
+                            ui.label(format!(
+                                "{} · {source} · {}/3",
+                                tr("Попытка"),
+                                progress.attempt
+                            ));
+                        }
+                    });
+                    ui.add(
+                        egui::ProgressBar::new(progress.percent as f32 / 100.0)
+                            .fill(mint())
+                            .text(format!("{}%", progress.percent)),
+                    );
+                    return (false, false);
+                }
+                if let Some(reason) = blocked {
+                    ui.label(RichText::new(tr(reason)).color(muted()));
+                    ui.add_space(8.0);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let install = ui
+                        .add_enabled_ui(blocked.is_none(), |ui| {
+                            pill(ui, "Обновить", 122.0, true).clicked()
+                        })
+                        .inner;
+                    let later = pill(ui, "Позже", 104.0, false).clicked();
+                    (later, install)
+                })
+                .inner
+            });
+        let (later, install) = dialog.inner;
+        if install {
+            let confirmed = version.clone();
+            let status = crate::updater::Status::default();
+            let progress = status.clone();
+            let worker = thread::spawn(move || crate::updater::prepare(&confirmed, progress));
+            self.update = Some(UpdateJob::Download(worker, status));
+        } else if !downloading && (later || dialog.should_close()) {
+            self.available_update = None;
+        }
+    }
+
+    pub(super) fn poll_update(&mut self, ctx: &egui::Context) {
+        let finished = match &self.update {
+            Some(UpdateJob::Check { worker, .. }) => worker.is_finished(),
+            Some(UpdateJob::Download(worker, _)) => worker.is_finished(),
+            None => return,
+        };
+        if !finished {
+            ctx.request_repaint_after(Duration::from_millis(120));
+            return;
+        }
+        match self.update.take().expect("finished update job") {
+            UpdateJob::Check { automatic, worker } => {
+                let result = worker
+                    .join()
+                    .unwrap_or_else(|_| Err("Проверка обновлений остановилась.".into()));
+                match result {
+                    Ok(Some((version, notes))) => {
+                        self.release_notes = notes;
+                        self.available_update = Some(version);
+                    }
+                    Ok(None) if !automatic => {
+                        self.client
+                            .report(Ok(()), Some("Установлена последняя версия."));
+                    }
+                    Err(_) if cfg!(target_os = "macos") && automatic => {}
+                    Err(error) => self.client.report(Err(error), None),
+                    Ok(None) => {}
+                }
+            }
+            UpdateJob::Download(worker, _) => {
+                self.available_update = None;
+                let result = worker
+                    .join()
+                    .unwrap_or_else(|_| Err("Скачивание обновления остановилось.".into()));
+                let result = result.and_then(|installer| {
+                    if let Some(reason) = self.update_block_reason() {
+                        return Err(reason.to_owned());
+                    }
+                    if self.client.tunnel.is_some() {
+                        self.pending_installer = Some(installer);
+                        self.client.disconnect();
+                        return Ok(());
+                    }
+                    crate::updater::launch(installer)
+                        .map_err(|error| format!("Не удалось запустить установщик: {error}"))
+                });
+                match result {
+                    Ok(()) => self.closing = self.pending_installer.is_none(),
+                    Err(error) => self.client.report(Err(error), None),
+                }
+            }
+        }
+    }
+}

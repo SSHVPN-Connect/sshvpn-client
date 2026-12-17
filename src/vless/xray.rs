@@ -119,7 +119,7 @@ fn entry(name: &str, members: Vec<Value>) -> Option<(Node, String)> {
 }
 
 pub fn json_entries(data: &[u8]) -> Vec<(Node, String)> {
-    if data.len() > super::MAX {
+    if data.len() > crate::http::MAX_BYTES {
         return vec![];
     }
     let Ok(v) = serde_json::from_slice::<Value>(data) else {
@@ -177,7 +177,7 @@ pub fn json_entries(data: &[u8]) -> Vec<(Node, String)> {
         }
         if let Some(pair) = entry(x["remarks"].as_str().unwrap_or(""), members) {
             bytes += pair.1.len();
-            if bytes > super::MAX || entries.len() >= 1024 {
+            if bytes > crate::http::MAX_BYTES || entries.len() >= 1024 {
                 return vec![];
             }
             entries.push(pair);

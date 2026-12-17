@@ -33,9 +33,11 @@ impl AppTunnel {
     ) -> Result<Self, String> {
         let host = profile.server.clone();
         let (sender, receiver) = mpsc::channel();
-        thread::Builder::new().spawn(move || {
-            let _ = sender.send(Self::resolve(&host));
-        }).map_err(|error| error.to_string())?;
+        thread::Builder::new()
+            .spawn(move || {
+                let _ = sender.send(Self::resolve(&host));
+            })
+            .map_err(|error| error.to_string())?;
         Ok(Self {
             ssh: None,
             resolving: Some(receiver),
@@ -61,20 +63,23 @@ impl AppTunnel {
 
     pub fn poll(&mut self) -> Result<(), String> {
         if let Some(receiver) = &self.resolving {
-            if Instant::now() >= self.deadline { return Err("Не удалось вовремя определить IP-адрес SSH-сервера.".into()); }
+            if Instant::now() >= self.deadline {
+                return Err("Не удалось вовремя определить IP-адрес SSH-сервера.".into());
+            }
             let server = match receiver.try_recv() {
                 Ok(address) => address?,
                 Err(mpsc::TryRecvError::Empty) => return Ok(()),
                 Err(_) => return Err("Поиск IP-адреса прерван.".into()),
             };
             self.resolving = None;
-            let (profile, password_auth, secret, paths) = self.startup.take().expect("pending SSH startup");
+            let (profile, password_auth, secret, paths) =
+                self.startup.take().expect("pending SSH startup");
             let ssh = Tunnel::start_to(&profile, password_auth, secret, Some(server))?;
             self.request = Some(ServiceRequest::Apps {
-            server,
-            port: profile.socks_port,
-            pid: ssh.process_id(),
-            paths,
+                server,
+                port: profile.socks_port,
+                pid: ssh.process_id(),
+                paths,
             });
             self.ssh = Some(ssh);
         }
@@ -141,10 +146,10 @@ pub(crate) struct Engine {
 
 impl Engine {
     pub(crate) fn start(server: Ipv4Addr, port: u16, paths: Vec<String>) -> Result<Self, String> {
-        Self::launch(configuration(server,port,paths))
+        Self::launch(configuration(server, port, paths))
     }
 
-    pub(crate) fn launch(config: Value) -> Result<Self,String> {
+    pub(crate) fn launch(config: Value) -> Result<Self, String> {
         let executable = std::env::current_exe()
             .map_err(|error| error.to_string())?
             .with_file_name("sing-box.exe");
@@ -154,8 +159,7 @@ impl Engine {
         if !executable.is_file() {
             return Err("Для режима по приложениям установите сборку с sing-box.".into());
         }
-        let payload = serde_json::to_vec(&config)
-            .map_err(|error| error.to_string())?;
+        let payload = serde_json::to_vec(&config).map_err(|error| error.to_string())?;
         let mut command = Command::new(&executable);
         command
             .current_dir(directory)
@@ -182,9 +186,11 @@ impl Engine {
     }
 
     pub(crate) fn poll(&mut self) -> Result<bool, String> {
-        let ready = self.logs.try_iter().take(128).fold(false, |ready, line| {
-            ready || line.contains("sing-box started")
-        });
+        let mut ready = false;
+        // Drain the entire batch even if the first message signals readiness.
+        for line in self.logs.try_iter().take(128) {
+            ready |= line.contains("sing-box started");
+        }
         if let Some(status) = self.child.try_wait().map_err(|error| error.to_string())? {
             return Err(format!(
                 "Маршрутизация по приложениям завершилась ({status})."
@@ -263,7 +269,10 @@ mod tests {
 
     #[test]
     fn cancellation_before_first_poll_never_starts_ssh() {
-        let profile = Profile { server: "192.0.2.1".into(), ..Default::default() };
+        let profile = Profile {
+            server: "192.0.2.1".into(),
+            ..Default::default()
+        };
         let mut tunnel = AppTunnel::start(&profile, false, String::new(), vec![]).unwrap();
         tunnel.stop().unwrap();
         assert!(tunnel.ssh.is_none() && tunnel.startup.is_none() && tunnel.resolving.is_none());

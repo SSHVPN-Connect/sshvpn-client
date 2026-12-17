@@ -6,7 +6,16 @@ use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwgPeer {
+    pub host: String,
+    pub container: String,
+    pub public_key: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedProfile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awg_peer: Option<AwgPeer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adapter_id: Option<u128>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -21,10 +30,20 @@ pub struct SavedProfile {
     pub ipv4_routing: Ipv4Routing,
 }
 
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteSite {
+    pub name: String,
+    pub networks: Vec<String>,
+    #[serde(default)]
+    pub iplist: bool,
+}
+
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ipv4Routing {
     pub split: bool,
     pub cidrs: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<RouteSite>,
     #[serde(default)]
     pub by_application: bool,
     #[serde(default)]
@@ -52,13 +71,13 @@ impl Ipv4Prefix {
         (self.network, self.length)
     }
 
-    #[cfg(any(windows,test))]
+    #[cfg(any(windows, test))]
     pub fn contains(self, address: Ipv4Addr) -> bool {
         let mask = u32::MAX << (32 - self.length);
         u32::from(address) & mask == u32::from(self.network)
     }
 
-    #[cfg(any(windows,test))]
+    #[cfg(any(windows, test))]
     pub fn is_host(self) -> bool {
         self.length == 32
     }
@@ -114,6 +133,10 @@ impl Ipv4Routing {
             .collect()
     }
 
+    pub fn empty_split(&self) -> bool {
+        self.split && !self.by_application && self.sites.is_empty() && self.cidrs.trim().is_empty()
+    }
+
     pub fn routes(&self) -> Result<Option<Vec<Ipv4Prefix>>, String> {
         if !self.split {
             return Ok(None);
@@ -122,6 +145,11 @@ impl Ipv4Routing {
         for entry in self
             .cidrs
             .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+            .chain(
+                self.sites
+                    .iter()
+                    .flat_map(|site| site.networks.iter().map(String::as_str)),
+            )
         {
             if entry.is_empty() {
                 continue;
@@ -131,7 +159,9 @@ impl Ipv4Routing {
             })?;
             if !routes.contains(&prefix) {
                 if routes.len() >= MAX_ROUTES {
-                    return Err(format!("Можно добавить не более {MAX_ROUTES} уникальных маршрутов."));
+                    return Err(format!(
+                        "Можно добавить не более {MAX_ROUTES} уникальных маршрутов."
+                    ));
                 }
                 routes.push(prefix);
             }
@@ -171,7 +201,9 @@ pub enum Authentication {
 impl Default for SavedProfile {
     fn default() -> Self {
         Self {
-            adapter_id: None, subscription: None,
+            adapter_id: None,
+            subscription: None,
+            awg_peer: None,
             name: String::new(),
             connection: Profile::default(),
             mode: Mode::SystemVpn,
@@ -184,6 +216,8 @@ impl Default for SavedProfile {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Profiles {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issued_awg: Vec<SavedProfile>,
     pub entries: Vec<SavedProfile>,
     pub selected: Option<usize>,
 }
@@ -194,12 +228,15 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<T> {
 }
 
 impl Profiles {
-    #[cfg(target_os="macos")]
+    #[cfg(target_os = "macos")]
     pub fn directory() -> io::Result<PathBuf> {
         use std::os::unix::fs::DirBuilderExt;
-        let home=std::env::var_os("HOME").ok_or_else(||io::Error::other("Missing HOME"))?;
-        let path=PathBuf::from(home).join("Library/Application Support/SSH Tunnel");
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(&path)?;
+        let home = std::env::var_os("HOME").ok_or_else(|| io::Error::other("Missing HOME"))?;
+        let path = PathBuf::from(home).join("Library/Application Support/SSH Tunnel");
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&path)?;
         Ok(path)
     }
     #[cfg(windows)]
@@ -226,9 +263,12 @@ impl Profiles {
                     Err(error) => return Err(error),
                 };
                 let migrated = Self {
+                    issued_awg: Vec::new(),
                     selected: Some(0),
                     entries: vec![SavedProfile {
-                        adapter_id: None, subscription: None,
+                        adapter_id: None,
+                        subscription: None,
+                        awg_peer: None,
                         name: if connection.server.trim().is_empty() {
                             "Imported profile".into()
                         } else {
@@ -268,8 +308,14 @@ mod tests {
 
     #[test]
     fn routing_limits_match_service_before_saving() {
-        let mut routing = Ipv4Routing { split: true, ..Default::default() };
-        routing.cidrs = (0..1024).map(|i| format!("10.0.{}.{}", i / 256, i % 256)).collect::<Vec<_>>().join(",");
+        let mut routing = Ipv4Routing {
+            split: true,
+            ..Default::default()
+        };
+        routing.cidrs = (0..1024)
+            .map(|i| format!("10.0.{}.{}", i / 256, i % 256))
+            .collect::<Vec<_>>()
+            .join(",");
         routing.cidrs.push_str(",10.0.0.0");
         assert_eq!(routing.routes().unwrap().unwrap().len(), MAX_ROUTES);
         routing.cidrs.push_str(",10.0.4.0");

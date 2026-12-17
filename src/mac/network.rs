@@ -1,6 +1,6 @@
 use crate::{
     profiles::Ipv4Prefix,
-    tunnel::{pin_host, ssh_command, ssh_error, Profile},
+    tunnel::{pin_host, ssh_command, ssh_error},
     Ipv4Routing,
 };
 use serde_json::json;
@@ -34,15 +34,17 @@ pub mod vpn {
     pub struct Vpn(pub Session);
     impl Vpn {
         pub fn start(
-            p: Profile,
-            _name: String,
-            password: bool,
-            secret: String,
-            split: Option<Vec<Ipv4Prefix>>,
-            ru: Option<PathBuf>,
-            _: Option<u128>,
+            config: crate::vpn_common::VpnConfig,
             _: AdapterCache,
         ) -> Result<Self, String> {
+            let crate::vpn_common::VpnConfig {
+                profile: p,
+                password_auth: password,
+                password: secret,
+                split,
+                ru_cache: ru,
+                ..
+            } = config;
             p.validate()?;
             Ok(Self(Session::open(move |stop, ready| {
                 let routes = prefixes(split, ru, &stop)?;
@@ -340,7 +342,11 @@ impl Session {
                 Ok(b) => b,
                 Err(error) => {
                     disconnect(&mut stream)?;
-                    return if stop.load(Ordering::Acquire) { Ok(()) } else { Err(error) };
+                    return if stop.load(Ordering::Acquire) {
+                        Ok(())
+                    } else {
+                        Err(error)
+                    };
                 }
             };
             ready.store(true, Ordering::Release);

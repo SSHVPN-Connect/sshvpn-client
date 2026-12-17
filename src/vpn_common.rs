@@ -1,3 +1,13 @@
+pub(crate) struct VpnConfig {
+    pub profile: crate::tunnel::Profile,
+    pub profile_name: String,
+    pub password_auth: bool,
+    pub password: String,
+    pub split: Option<Vec<crate::profiles::Ipv4Prefix>>,
+    pub ru_cache: Option<std::path::PathBuf>,
+    pub adapter_id: Option<u128>,
+}
+
 use std::{
     io::{self, Read},
     net::Ipv4Addr,

@@ -119,10 +119,7 @@ fn create_event(name: &[u16]) -> io::Result<(OwnedHandle, bool)> {
 }
 
 fn create_event_with_descriptor(name: &[u16], descriptor: &str) -> io::Result<(OwnedHandle, bool)> {
-    let sddl: Vec<_> = descriptor
-        .encode_utf16()
-        .chain(Some(0))
-        .collect();
+    let sddl: Vec<_> = descriptor.encode_utf16().chain(Some(0)).collect();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
     if unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -141,7 +138,12 @@ fn create_event_with_descriptor(name: &[u16], descriptor: &str) -> io::Result<(O
         bInheritHandle: 0,
     };
     let handle = unsafe {
-        CreateEventExW(&attributes, name.as_ptr(), 0, SYNCHRONIZE | EVENT_MODIFY_STATE)
+        CreateEventExW(
+            &attributes,
+            name.as_ptr(),
+            0,
+            SYNCHRONIZE | EVENT_MODIFY_STATE,
+        )
     };
     let error = unsafe { GetLastError() };
     unsafe { LocalFree(descriptor) };
@@ -195,7 +197,8 @@ mod tests {
             .unwrap()
             .listen(0, eframe::egui::Context::default())
             .unwrap();
-        let raw = unsafe { OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, 0, shutdown_name.as_ptr()) };
+        let raw =
+            unsafe { OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, 0, shutdown_name.as_ptr()) };
         assert!(!raw.is_null());
         let request = unsafe { OwnedHandle::from_raw_handle(raw) };
         assert_ne!(unsafe { SetEvent(request.as_raw_handle()) }, 0);

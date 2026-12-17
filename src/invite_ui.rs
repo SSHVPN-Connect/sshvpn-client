@@ -13,12 +13,27 @@ enum AccessAction {
     Confirm,
 }
 
-#[cfg(target_os="macos")]
-fn moscow_time(value:&str)->Option<String>{
-    let d=value.strip_suffix(" UTC")?;
-    if d.len()!=19 || !d.as_bytes()[0].is_ascii_digit(){return None}
-    let out=std::process::Command::new("/bin/date").env("TZ","UTC").args(["-j","-v+3H","-f","%Y-%m-%d %H:%M:%S",d,"+%Y-%m-%d %H:%M:%S"]).output().ok()?;
-    out.status.success().then(||format!("{} МСК",String::from_utf8_lossy(&out.stdout).trim()))
+#[cfg(target_os = "macos")]
+fn moscow_time(value: &str) -> Option<String> {
+    let d = value.strip_suffix(" UTC")?;
+    if d.len() != 19 || !d.as_bytes()[0].is_ascii_digit() {
+        return None;
+    }
+    let out = std::process::Command::new("/bin/date")
+        .env("TZ", "UTC")
+        .args([
+            "-j",
+            "-v+3H",
+            "-f",
+            "%Y-%m-%d %H:%M:%S",
+            d,
+            "+%Y-%m-%d %H:%M:%S",
+        ])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| format!("{} МСК", String::from_utf8_lossy(&out.stdout).trim()))
 }
 #[cfg(windows)]
 fn moscow_time(value: &str) -> Option<String> {
@@ -67,7 +82,7 @@ fn access_row(
     entry: &invites::AccessEntry,
     confirming: Option<AccessChange>,
 ) -> AccessAction {
-    use crate::ui::{background, compact_pill, danger_pill, muted};
+    use crate::ui::{compact_pill, danger_pill, muted};
     let expired = matches!(entry.state, invites::AccessState::Expired);
     let (status, change) = match entry.state {
         invites::AccessState::Active => ("Активировано", AccessChange::Revoke),
@@ -139,31 +154,34 @@ fn access_row(
                 .truncate(),
             );
             let mut connection = column(ui, first_width + 12.0, data_width - first_width - 12.0);
-            connection.add_space(9.0);
+            connection.label(
+                egui::RichText::new(tr("Последний вход"))
+                    .size(12.)
+                    .color(muted()),
+            );
+            let display = if moscow.is_some() {
+                format!("{} {}", &last[..16], last[19..].trim())
+            } else {
+                tr(last).to_owned()
+            };
             connection
                 .add(
                     egui::Label::new(
-                        egui::RichText::new(tr(last))
+                        egui::RichText::new(display)
                             .monospace()
                             .size(12.0)
                             .color(muted()),
                     )
                     .truncate(),
                 )
-                .on_hover_text(tr("Последнее подключение"));
+                .on_hover_text(tr(last));
             let mut actions = |ui: &mut egui::Ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let icon = |ui: &mut egui::Ui, label, glyph, color| {
-                    let (rect, response, _) = crate::ui::control(ui, egui::vec2(36.0, 36.0), label);
-                    ui.painter().rect(
-                        rect,
-                        8,
-                        background(),
-                        egui::Stroke::new(1.0_f32, crate::ui::border()),
-                        egui::StrokeKind::Inside,
-                    );
+                    let (rect, response) =
+                        crate::ui::icon_button(ui, label, color == crate::ui::error_color());
                     crate::ui::paint_action_icon(ui, rect.center(), glyph, color);
-                    response.on_hover_text(tr(label))
+                    response
                 };
                 if revoked {
                     let restore = ui
@@ -174,9 +192,9 @@ fn access_row(
                     if restore.clicked() {
                         action = AccessAction::Ask(AccessChange::Restore);
                     } else if !entry.can_restore {
-                        restore.on_disabled_hover_text(
-                            tr("Ключ не сохранился. Создайте новое приглашение."),
-                        );
+                        restore.on_disabled_hover_text(tr(
+                            "Ключ не сохранился. Создайте новое приглашение.",
+                        ));
                     }
                 }
                 let glyph = if matches!(change, AccessChange::Revoke) {
@@ -454,6 +472,7 @@ impl InviteUi {
                         self.last_access_fetch = Some(std::time::Instant::now());
                     }
                     match &result {
+                        Completion::Imported(_) => client.report(Ok(()),Some("Приглашение активировано. После сохранения выберите SOCKS5 или SSH (VPN).")),
                         Completion::Shared(_) => {
                             client.report(Ok(()), Some("Приглашение создано."))
                         }
@@ -491,9 +510,8 @@ impl InviteUi {
                 Err(error) => {
                     if error == invites::UPDATE_REQUIRED {
                         self.server_update_required = true;
-                    } else {
-                        client.report(Err(error.clone()), None);
                     }
+                    client.report(Err(error.clone()), None);
                     self.error = Some(error);
                 }
             }
@@ -518,11 +536,10 @@ impl InviteUi {
                 }));
             }
             if operation == Operation::Manage {
-                ui.horizontal(|ui| {
-                    ui.set_min_height(32.0);
+                crate::ui::action_row(ui, |ui| {
                     ui.label(
                         egui::RichText::new(tr("Выданные приглашения"))
-                            .size(15.0)
+                            .size(16.0)
                             .strong(),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -530,7 +547,7 @@ impl InviteUi {
                             self.share_request = true;
                         }
                         if ui
-                            .add_enabled_ui(self.worker.is_none(), |ui| crate::ui::refresh_icon(ui))
+                            .add_enabled_ui(self.worker.is_none(), crate::ui::refresh_icon)
                             .inner
                             .clicked()
                         {
@@ -557,7 +574,7 @@ impl InviteUi {
                                 .color(crate::ui::muted()),
                         );
                         ui.add_space(8.0);
-                        crate::ui::surface(crate::ui::background(), 12, 12).show(ui, |ui| {
+                        crate::ui::surface(crate::ui::rail(), 9, 12).show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.set_min_height(40.0);
@@ -577,7 +594,6 @@ impl InviteUi {
                     }
                     Some(Completion::Imported(imported)) => {
                         ui.strong(&imported.profile.name);
-                        ui.label(tr("Приглашение активировано. После сохранения выберите SOCKS5 или SSH (VPN)."));
                         if crate::ui::pill(ui, "Сохранить профиль", 177.0, true).clicked()
                         {
                             save_import = true;
@@ -637,9 +653,9 @@ impl InviteUi {
                         } else {
                             if operation == Operation::Share {
                                 ui.label(
-                                    egui::RichText::new(
-                                        tr("Одноразовое приглашение действует 30 минут."),
-                                    )
+                                    egui::RichText::new(tr(
+                                        "Одноразовое приглашение действует 30 минут.",
+                                    ))
                                     .color(crate::ui::muted()),
                                 );
                                 ui.add_space(8.0);
@@ -652,9 +668,8 @@ impl InviteUi {
                                 );
                                 if self.error.is_some() {
                                     ui.add_space(8.0);
-                                    egui::CollapsingHeader::new(tr("Ввести данные SSH вручную")).show(
-                                        ui,
-                                        |ui| {
+                                    egui::CollapsingHeader::new(tr("Ввести данные SSH вручную"))
+                                        .show(ui, |ui| {
                                             crate::ui::field(
                                                 ui,
                                                 "Пароль SSH или фраза ключа",
@@ -662,22 +677,24 @@ impl InviteUi {
                                                 "Если требуется",
                                                 true,
                                             );
-                                        },
-                                    );
+                                        });
                                 }
                             }
                         }
                         if operation != Operation::Manage && import_height.is_none() {
                             ui.add_space(12.0);
-                            ui.horizontal_wrapped(|ui| {
-                                start = if operation == Operation::Share {
-                                    crate::ui::pill(ui, "Создать приглашение", 186.0, true)
-                                        .clicked()
-                                } else {
-                                    crate::ui::pill(ui, "Активировать", 136.0, true).clicked()
-                                };
-                                close = crate::ui::pill(ui, "Отмена", 90.0, false).clicked();
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    start = if operation == Operation::Share {
+                                        crate::ui::pill(ui, "Создать приглашение", 186.0, true)
+                                            .clicked()
+                                    } else {
+                                        crate::ui::pill(ui, "Активировать", 136.0, true).clicked()
+                                    };
+                                    close = crate::ui::pill(ui, "Отмена", 90.0, false).clicked();
+                                },
+                            );
                         }
                     }
                 }
@@ -694,11 +711,6 @@ impl InviteUi {
                         } else {
                             "Нажмите «Обновить список», чтобы загрузить приглашения."
                         }));
-                    }
-                }
-                if operation != Operation::Manage {
-                    if let Some(error) = &self.error {
-                        ui.colored_label(crate::ui::error_color(), tr(error));
                     }
                 }
                 if matches!(self.result, Some(Completion::Shared(_))) {
@@ -747,10 +759,7 @@ impl InviteUi {
                     Ok(()) => {
                         let _ = imported.key_directory.keep();
                         client.editing = false;
-                        client.report(
-                            Ok(()),
-                            Some("Приглашение активировано. Режим можно выбрать рядом с кнопкой подключения."),
-                        );
+                        client.report(Ok(()), Some("Профиль сохранён."));
                         *self = Self::default();
                         return;
                     }

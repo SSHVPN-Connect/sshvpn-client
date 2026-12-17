@@ -1,15 +1,18 @@
-use crate::CommandExt;
 use crate::tunnel_job::TunnelJob;
+use crate::CommandExt;
 use serde::{Deserialize, Serialize};
-#[cfg(windows)] use std::env;
+#[cfg(windows)]
+use std::env;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4, TcpListener};
 
+#[cfg(target_os = "macos")]
+use crate::tunnel_job::ManagedChild as Child;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::process::Child;
 use std::process::{Command, Stdio};
-#[cfg(windows)] use std::process::Child;
-#[cfg(target_os="macos")] use crate::tunnel_job::ManagedChild as Child;
 use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -72,11 +75,14 @@ impl Profile {
     }
 }
 
-#[cfg(target_os="macos")]
-pub fn system_program(name:&str)->Result<PathBuf,String>{
-    Ok(PathBuf::from(match name{
-        r"OpenSSH\ssh.exe"=>"/usr/bin/ssh",r"OpenSSH\ssh-keygen.exe"=>"/usr/bin/ssh-keygen",
-        "curl.exe"=>"/usr/bin/curl","netstat.exe"=>"/usr/sbin/lsof",_=>return Err(format!("Unsupported executable: {name}"))
+#[cfg(target_os = "macos")]
+pub fn system_program(name: &str) -> Result<PathBuf, String> {
+    Ok(PathBuf::from(match name {
+        r"OpenSSH\ssh.exe" => "/usr/bin/ssh",
+        r"OpenSSH\ssh-keygen.exe" => "/usr/bin/ssh-keygen",
+        "curl.exe" => "/usr/bin/curl",
+        "netstat.exe" => "/usr/sbin/lsof",
+        _ => return Err(format!("Unsupported executable: {name}")),
     }))
 }
 #[cfg(windows)]
@@ -182,50 +188,6 @@ pub fn pin_host(
     Ok(Some(directory))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use base64::{engine::general_purpose::STANDARD, Engine};
-
-    #[test]
-    fn openssh_can_read_the_pinned_host_file_while_the_profile_is_active() {
-        let mut key = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
-        key.extend([42; 32]);
-        let profile = Profile {
-            server: "Test.Example".into(),
-            user: "test".into(),
-            host_key: Some(format!("ssh-ed25519 {}", STANDARD.encode(key))),
-            ..Profile::default()
-        };
-        let (mut ssh, _) = ssh_command(&profile, false, String::new()).unwrap();
-        let pin = pin_host(&mut ssh, &profile).unwrap().unwrap();
-        let config = ssh.args(["-G", "--", "127.0.0.1"]).output().unwrap();
-        assert!(config.status.success());
-        let config = String::from_utf8(config.stdout).unwrap();
-        assert!(config
-            .lines()
-            .any(|line| line == "stricthostkeychecking true"));
-        let host = config
-            .lines()
-            .find_map(|line| line.strip_prefix("hostkeyalias "))
-            .unwrap();
-        assert_eq!(host, "test.example");
-        let path = config
-            .lines()
-            .find_map(|line| line.strip_prefix("userknownhostsfile "))
-            .unwrap();
-        assert_eq!(Path::new(path), pin.path().join("known_hosts"));
-        let lookup = Command::new(system_program(r"OpenSSH\ssh-keygen.exe").unwrap())
-            .args(["-F", host, "-f", path])
-            .output()
-            .unwrap();
-        assert!(lookup.status.success(), "{:?}", lookup);
-        assert!(
-            String::from_utf8_lossy(&lookup.stdout).contains(profile.host_key.as_deref().unwrap())
-        );
-    }
-}
-
 pub fn ssh_command(
     profile: &Profile,
     password_auth: bool,
@@ -317,10 +279,30 @@ pub fn ssh_error(diagnostics: &mut fs::File, fallback: String) -> String {
     }
 }
 
-#[cfg(target_os="macos")]
-pub(crate) fn owns_socks_listener(tool:&Path, endpoint:SocketAddrV4,pid:u32)->Result<bool,String>{
-    Command::new(tool).args(["-nP","-a","-p",&pid.to_string(),&format!("-iTCP@{endpoint}"),"-sTCP:LISTEN","-t"])
-        .output().map(|o|o.status.success() && String::from_utf8_lossy(&o.stdout).lines().any(|s|s==pid.to_string())).map_err(|e|e.to_string())
+#[cfg(target_os = "macos")]
+pub(crate) fn owns_socks_listener(
+    tool: &Path,
+    endpoint: SocketAddrV4,
+    pid: u32,
+) -> Result<bool, String> {
+    Command::new(tool)
+        .args([
+            "-nP",
+            "-a",
+            "-p",
+            &pid.to_string(),
+            &format!("-iTCP@{endpoint}"),
+            "-sTCP:LISTEN",
+            "-t",
+        ])
+        .output()
+        .map(|o| {
+            o.status.success()
+                && String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .any(|s| s == pid.to_string())
+        })
+        .map_err(|e| e.to_string())
 }
 #[cfg(windows)]
 pub(crate) fn owns_socks_listener(
@@ -389,5 +371,48 @@ impl Tunnel {
 impl Drop for Tunnel {
     fn drop(&mut self) {
         let _ = self.stop();
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    #[test]
+    fn openssh_can_read_the_pinned_host_file_while_the_profile_is_active() {
+        let mut key = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
+        key.extend([42; 32]);
+        let profile = Profile {
+            server: "Test.Example".into(),
+            user: "test".into(),
+            host_key: Some(format!("ssh-ed25519 {}", STANDARD.encode(key))),
+            ..Profile::default()
+        };
+        let (mut ssh, _) = ssh_command(&profile, false, String::new()).unwrap();
+        let pin = pin_host(&mut ssh, &profile).unwrap().unwrap();
+        let config = ssh.args(["-G", "--", "127.0.0.1"]).output().unwrap();
+        assert!(config.status.success());
+        let config = String::from_utf8(config.stdout).unwrap();
+        assert!(config
+            .lines()
+            .any(|line| line == "stricthostkeychecking true"));
+        let host = config
+            .lines()
+            .find_map(|line| line.strip_prefix("hostkeyalias "))
+            .unwrap();
+        assert_eq!(host, "test.example");
+        let path = config
+            .lines()
+            .find_map(|line| line.strip_prefix("userknownhostsfile "))
+            .unwrap();
+        assert_eq!(Path::new(path), pin.path().join("known_hosts"));
+        let lookup = Command::new(system_program(r"OpenSSH\ssh-keygen.exe").unwrap())
+            .args(["-F", host, "-f", path])
+            .output()
+            .unwrap();
+        assert!(lookup.status.success(), "{:?}", lookup);
+        assert!(
+            String::from_utf8_lossy(&lookup.stdout).contains(profile.host_key.as_deref().unwrap())
+        );
     }
 }
