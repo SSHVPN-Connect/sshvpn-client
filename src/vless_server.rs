@@ -29,7 +29,19 @@ impl Default for Form {
 
 impl Form {
     pub fn fields(&mut self, ui: &mut Ui) {
-        field_label(ui, "Транспорт VLESS");
+        let label = format!(
+            "{} · {} · TCP {}",
+            tr("Транспорт VLESS"),
+            MODES[self.mode].1,
+            self.port
+        );
+        egui::CollapsingHeader::new(RichText::new(label).strong())
+            .id_salt("vless-parameters")
+            .default_open(true)
+            .show(ui, |ui| self.parameters(ui));
+    }
+
+    fn parameters(&mut self, ui: &mut Ui) {
         tools::list_picker(
             ui,
             "vless-transport",
@@ -68,6 +80,7 @@ impl Form {
         &self,
         owner: SavedProfile,
         secret: String,
+        progress: crate::invites::SetupProgress,
     ) -> Result<JoinHandle<Result<SavedProfile, String>>, String> {
         if owner.name.trim().is_empty() {
             return Err("Enter a profile name.".into());
@@ -119,14 +132,14 @@ impl Form {
             struct Reply {
                 link: String,
             }
-            let reply: Reply = crate::invites::exchange(
+            let reply: Reply = crate::invites::exchange_tracked(
                 &owner.connection,
                 owner.authentication == Authentication::Password,
                 secret,
-                &command,
-                include_str!("../server/vless.py"),
+                (&command, include_str!("../server/vless.py")),
                 900,
                 false,
+                Some(progress),
             )?;
             if !reply.link.starts_with("vless://") {
                 return Err("Invalid VLESS response".into());

@@ -1,4 +1,7 @@
+mod methods;
+mod vault;
 use crate::tunnel::Profile;
+pub(crate) use methods::same_server;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Write};
@@ -14,6 +17,16 @@ pub struct AwgPeer {
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedProfile {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub methods: Vec<SavedProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openflux_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openflux_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openflux_secret: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub awg_peer: Option<AwgPeer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -201,6 +214,11 @@ pub enum Authentication {
 impl Default for SavedProfile {
     fn default() -> Self {
         Self {
+            methods: Vec::new(),
+            managed_host: None,
+            openflux_host: None,
+            openflux_label: None,
+            openflux_secret: None,
             adapter_id: None,
             subscription: None,
             awg_peer: None,
@@ -216,6 +234,8 @@ impl Default for SavedProfile {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Profiles {
+    #[serde(skip)]
+    pub servers: Vec<SavedProfile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub issued_awg: Vec<SavedProfile>,
     pub entries: Vec<SavedProfile>,
@@ -247,8 +267,9 @@ impl Profiles {
     }
 
     pub fn load(directory: &Path) -> io::Result<Self> {
-        match read_json::<Self>(&directory.join("profiles.json")) {
-            Ok(mut profiles) => {
+        match read_json::<vault::Stored>(&directory.join("profiles.json")) {
+            Ok(stored) => {
+                let mut profiles = stored.open(directory)?;
                 profiles.selected = profiles
                     .selected
                     .filter(|index| *index < profiles.entries.len());
@@ -263,9 +284,15 @@ impl Profiles {
                     Err(error) => return Err(error),
                 };
                 let migrated = Self {
+                    servers: Vec::new(),
                     issued_awg: Vec::new(),
                     selected: Some(0),
                     entries: vec![SavedProfile {
+                        methods: Vec::new(),
+                        managed_host: None,
+                        openflux_host: None,
+                        openflux_label: None,
+                        openflux_secret: None,
                         adapter_id: None,
                         subscription: None,
                         awg_peer: None,
@@ -290,15 +317,6 @@ impl Profiles {
             }
             Err(error) => Err(error),
         }
-    }
-
-    pub fn save(&self, directory: &Path) -> io::Result<()> {
-        fs::create_dir_all(directory)?;
-        let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
-        serde_json::to_writer_pretty(temporary.as_file_mut(), self)?;
-        temporary.as_file_mut().flush()?;
-        temporary.persist(directory.join("profiles.json"))?;
-        Ok(())
     }
 }
 

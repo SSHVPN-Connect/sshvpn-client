@@ -83,7 +83,7 @@ fn access_row(
     confirming: Option<AccessChange>,
 ) -> AccessAction {
     use crate::ui::{compact_pill, danger_pill, muted};
-    let expired = matches!(entry.state, invites::AccessState::Expired);
+    let pending = matches!(entry.state, invites::AccessState::Pending);
     let (status, change) = match entry.state {
         invites::AccessState::Active => ("Активировано", AccessChange::Revoke),
         invites::AccessState::Pending => ("Ожидает активации", AccessChange::Revoke),
@@ -105,10 +105,10 @@ fn access_row(
     let last = moscow
         .as_deref()
         .or(entry.last_connected.as_deref())
-        .unwrap_or(if expired {
-            "Ещё не подключался"
+        .unwrap_or(if pending {
+            "—"
         } else {
-            "Нет записи в журнале"
+            "Нет данных"
         });
     let mut action = AccessAction::None;
     crate::ui::user_table_row(ui, false, |ui| {
@@ -137,19 +137,14 @@ fn access_row(
         recipient
             .add(egui::Label::new(egui::RichText::new(name).size(14.0).strong()).truncate())
             .on_hover_text(&entry.user);
-        let status_color = if matches!(entry.state, invites::AccessState::Active) {
-            crate::ui::mint()
-        } else {
-            muted()
+        use crate::ui::Signal;
+        let signal = match entry.state {
+            invites::AccessState::Active => Signal::Online,
+            invites::AccessState::Pending => Signal::Pending,
+            invites::AccessState::Expired => Signal::Offline,
+            invites::AccessState::Revoked => Signal::Failed,
         };
-        recipient.add(
-            egui::Label::new(
-                egui::RichText::new(tr(status))
-                    .size(12.0)
-                    .color(status_color),
-            )
-            .truncate(),
-        );
+        crate::ui::status_light(&mut recipient, signal, tr(status));
         let mut connection = column(ui, first_width + 12.0, data_width - first_width - 12.0);
         connection.label(
             egui::RichText::new(tr("Последний вход"))
@@ -229,7 +224,7 @@ fn access_row(
             ui.add_space(4.0);
             ui.label(tr(question));
             ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
+            crate::ui::right_actions(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let confirm = if matches!(change, AccessChange::Restore) {
                     compact_pill(ui, label, 108.0, true)
@@ -346,6 +341,7 @@ pub struct InviteUi {
     share_request: bool,
     credential_request: Option<(bool, bool, bool)>,
     operation: Option<Operation>,
+    progress: Option<invites::SetupProgress>,
     worker: Option<JoinHandle<Result<Completion, String>>>,
     result: Option<Completion>,
     error: Option<String>,
@@ -361,6 +357,19 @@ pub struct InviteUi {
 }
 
 impl InviteUi {
+    pub(crate) fn preview_users(&self, ui: &mut egui::Ui) {
+        ui.label(
+            egui::RichText::new(tr("Выданные приглашения"))
+                .size(16.)
+                .strong(),
+        );
+        if let Some(Completion::Access(entries, _)) = &self.result {
+            for entry in entries.iter().take(12) {
+                access_row(ui, entry, None);
+            }
+        }
+    }
+
     pub(crate) fn take_share_request(&mut self) -> bool {
         std::mem::take(&mut self.share_request)
     }
@@ -455,6 +464,7 @@ impl InviteUi {
             .as_ref()
             .is_some_and(|worker| worker.is_finished())
         {
+            self.progress = None;
             match self
                 .worker
                 .take()
@@ -469,7 +479,9 @@ impl InviteUi {
                         self.last_access_fetch = Some(std::time::Instant::now());
                     }
                     match &result {
-                        Completion::Imported(_) => client.report(Ok(()),Some("Приглашение активировано. После сохранения выберите SOCKS5 или SSH (VPN).")),
+                        Completion::Imported(_) => {
+                            client.report(Ok(()), Some("Приглашение активировано"))
+                        }
                         Completion::Shared(_) => {
                             client.report(Ok(()), Some("Приглашение создано."))
                         }
@@ -526,11 +538,19 @@ impl InviteUi {
         let mut body = |ui: &mut egui::Ui| {
             if !embedded {
                 ui.set_width((ctx.screen_rect().width() - 64.0).clamp(280.0, 530.0));
-                ui.heading(tr(if operation == Operation::Share {
-                    "Поделиться доступом"
-                } else {
-                    "Импортировать приглашение"
-                }));
+                crate::ui::dialog_title(
+                    ui,
+                    tr(if operation == Operation::Share {
+                        "Поделиться доступом"
+                    } else {
+                        "Импортировать приглашение"
+                    }),
+                    if operation == Operation::Share {
+                        "Поделиться"
+                    } else {
+                        "По приглашению"
+                    },
+                );
             }
             if operation == Operation::Manage {
                 crate::ui::action_row(ui, |ui| {
@@ -557,9 +577,17 @@ impl InviteUi {
                     });
                 });
             }
+            if self.worker.is_some() {
+                if let Some(job) = &self.progress {
+                    crate::ui::install_progress(ui, job, crate::ui::Install::Ssh);
+                }
+            }
             if self.worker.is_some() && operation != Operation::Manage {
-                ui.spinner();
-                ui.label(tr("Выполняется запрос по SSH…"));
+                crate::ui::status_light(
+                    ui,
+                    crate::ui::Signal::Pending,
+                    tr("Выполняется запрос по SSH…"),
+                );
             } else {
                 match &self.result {
                     Some(Completion::Shared(invite)) => {
@@ -591,10 +619,12 @@ impl InviteUi {
                     }
                     Some(Completion::Imported(imported)) => {
                         ui.strong(&imported.profile.name);
-                        if crate::ui::pill(ui, "Сохранить профиль", 177.0, true).clicked()
-                        {
-                            save_import = true;
-                        }
+                        crate::ui::right_actions(ui, |ui| {
+                            if crate::ui::pill(ui, "Сохранить профиль", 177.0, true).clicked()
+                            {
+                                save_import = true;
+                            }
+                        });
                     }
                     Some(Completion::AccessChanged(_)) => {}
                     Some(Completion::Access(entries, _)) => {
@@ -680,28 +710,27 @@ impl InviteUi {
                         }
                         if operation != Operation::Manage && import_height.is_none() {
                             ui.add_space(12.0);
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    start = if operation == Operation::Share {
-                                        crate::ui::pill(ui, "Создать приглашение", 186.0, true)
-                                            .clicked()
-                                    } else {
-                                        crate::ui::pill(ui, "Активировать", 136.0, true).clicked()
-                                    };
-                                    close = crate::ui::pill(ui, "Отмена", 90.0, false).clicked();
-                                },
-                            );
+                            crate::ui::right_actions(ui, |ui| {
+                                start = if operation == Operation::Share {
+                                    crate::ui::pill(ui, "Создать приглашение", 186.0, true)
+                                        .clicked()
+                                } else {
+                                    crate::ui::pill(ui, "Активировать", 136.0, true).clicked()
+                                };
+                                close = crate::ui::pill(ui, "Отмена", 90.0, false).clicked();
+                            });
                         }
                     }
                 }
                 if operation == Operation::Manage {
                     if self.server_update_required {
-                        update = ui
-                            .add_enabled_ui(self.worker.is_none(), |ui| {
-                                crate::ui::pill(ui, "Обновить сервер", 154.0, true).clicked()
-                            })
-                            .inner;
+                        crate::ui::right_actions(ui, |ui| {
+                            update = ui
+                                .add_enabled_ui(self.worker.is_none(), |ui| {
+                                    crate::ui::pill(ui, "Обновить сервер", 154.0, true).clicked()
+                                })
+                                .inner;
+                        });
                     } else if self.result.is_none() {
                         ui.label(tr(if self.error.is_none() {
                             "Загружаем приглашения…"
@@ -712,7 +741,7 @@ impl InviteUi {
                 }
                 if matches!(self.result, Some(Completion::Shared(_))) {
                     ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    crate::ui::right_actions(ui, |ui| {
                         close = crate::ui::pill(ui, "Готово", 90.0, true).clicked();
                     });
                 }
@@ -725,10 +754,12 @@ impl InviteUi {
                     .auto_shrink([false, false])
                     .max_height(height)
                     .show(ui, &mut body);
-                ui.add_space(10.0);
+                ui.add_space(6.);
+                crate::ui::divider(ui);
+                ui.add_space(6.);
                 let ready = self.worker.is_none() && self.result.is_none();
                 ui.add_enabled_ui(ready, |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    crate::ui::right_actions(ui, |ui| {
                         start = crate::ui::form_action(ui, "Активировать", 136.0, true).clicked();
                         close = crate::ui::form_action(ui, "Отмена", 90.0, false).clicked();
                     });
@@ -738,7 +769,7 @@ impl InviteUi {
             }
             false
         } else {
-            egui::Modal::new(egui::Id::new("invitation"))
+            crate::ui::animated_modal(ctx, egui::Id::new("invitation"))
                 .frame(crate::ui::dialog_frame())
                 .show(ctx, body)
                 .should_close()
@@ -769,11 +800,11 @@ impl InviteUi {
             }
         }
         if let Some(request) = self.credential_request {
-            let prompt = egui::Modal::new(egui::Id::new("access-credential"))
+            let prompt = crate::ui::animated_modal(ctx, egui::Id::new("access-credential"))
                 .frame(crate::ui::dialog_frame())
                 .show(ctx, |ui| {
                     ui.set_width(350.0);
-                    ui.heading(tr("Пароль SSH или фраза ключа"));
+                    crate::ui::dialog_title(ui, tr("Пароль SSH или фраза ключа"), "Пароль SSH");
                     ui.add_space(8.0);
                     crate::ui::field(
                         ui,
@@ -857,11 +888,13 @@ impl InviteUi {
                     None
                 };
                 let recipient = self.recipient.trim().to_owned();
+                self.progress = update.then(invites::SetupProgress::default);
+                let progress = self.progress.clone();
                 self.worker = Some(thread::spawn(move || {
                     if operation == Operation::Share {
                         invites::issue(profile, secret, recipient).map(Completion::Shared)
-                    } else if update {
-                        invites::update_and_list(&profile, secret)
+                    } else if let Some(progress) = progress {
+                        invites::update_and_list(&profile, secret, progress)
                             .map(|entries| Completion::Access(entries, Some("Сервер обновлён.")))
                     } else if let Some((user, change)) = user {
                         let message = match change {

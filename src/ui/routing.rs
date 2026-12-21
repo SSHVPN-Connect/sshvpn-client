@@ -26,15 +26,11 @@ impl Desktop {
             .max_height(body_height)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                if picking || remaining > 360. {
+                if picking {
                     ui.label(
-                        RichText::new(tr(if picking {
-                            "Запущенные приложения"
-                        } else {
-                            "Маршрутизация"
-                        }))
-                        .size(16.)
-                        .strong(),
+                        RichText::new(tr("Запущенные приложения"))
+                            .size(16.)
+                            .strong(),
                     );
                     ui.add_space(4.);
                 }
@@ -96,10 +92,12 @@ impl Desktop {
                         }
                         Some(Err(error)) => {
                             let error = error.clone();
-                            if compact_pill(ui, "Повторить", 108.0, false).clicked() {
-                                self.ru_ranges = None;
-                                ui.ctx().request_repaint();
-                            }
+                            crate::ui::right_actions(ui, |ui| {
+                                if compact_pill(ui, "Повторить", 108.0, false).clicked() {
+                                    self.ru_ranges = None;
+                                    ui.ctx().request_repaint();
+                                }
+                            });
                             Err(error)
                         }
                         Some(Ok(ranges)) => {
@@ -136,7 +134,7 @@ impl Desktop {
         ui.add_enabled_ui(
             pending || *routing != self.client.draft.ipv4_routing,
             |ui| {
-                ui.horizontal(|ui| {
+                crate::ui::right_actions(ui, |ui| {
                     save = ui
                         .add_enabled_ui(!pending, |ui| pill(ui, "Сохранить", 112.0, true))
                         .inner
@@ -263,7 +261,7 @@ fn routing_fields(
                 ]
             } else if awg {
                 &[
-                    ((false, false), "AllowedIPs", 120.0),
+                    ((false, false), "Из профиля", 134.0),
                     ((true, false), "Список CIDR", 114.0),
                 ]
             } else {
@@ -285,7 +283,7 @@ fn routing_fields(
             ui.label(tr("Список CIDR"));
             info_tip(
                 ui,
-                tr("Маршруты из AllowedIPs. Список CIDR может только сузить их."),
+                tr("Можно выбрать только адреса, разрешённые в профиле AWG."),
             );
         });
     }
@@ -299,7 +297,7 @@ fn routing_fields(
                 .color(muted()),
             );
             ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
+            crate::ui::right_actions(ui, |ui| {
                 if pill(ui, "Запущенные приложения", 194.0, false).clicked() {
                     picker.open(&routing.applications);
                 }
@@ -355,7 +353,7 @@ fn routing_fields(
         sites.show(ui, routing, notices);
     } else if !awg {
         let description = if routing.exclude_ru {
-            "VPN обслуживает весь IPv4-трафик за пределами исключённых диапазонов."
+            "Весь IPv4-трафик, кроме исключений, идёт через VPN."
         } else {
             "Через VPN пойдёт весь IPv4-трафик устройства."
         };

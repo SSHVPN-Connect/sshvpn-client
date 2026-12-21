@@ -6,13 +6,27 @@ struct SelectionMotion {
     from_weights: Vec<f32>,
     selected: usize,
     started: f64,
+    steps: usize,
+    last_pass: u64,
 }
 
-pub(super) const SELECTION_SECONDS: f64 = 0.52;
+pub(super) const SELECTION_SECONDS: f64 = 0.26;
 
-pub(super) fn selection_progress(elapsed: f64) -> f32 {
-    // Match the HTML's cubic-bezier(.4, 0, .2, 1).
+pub(super) fn selection_progress(elapsed: f64, steps: usize) -> f32 {
     let x = (elapsed / SELECTION_SECONDS).clamp(0.0, 1.0) as f32;
+    if steps > 1 {
+        // Equal time for intermediate screens, with gentle acceleration at each end.
+        const RAMP: f32 = 0.2;
+        let edge = x.min(1. - x);
+        let distance = if edge < RAMP {
+            edge * edge / (2. * RAMP)
+        } else {
+            edge - RAMP * 0.5
+        };
+        let fraction = distance / (1. - RAMP);
+        return if x < 0.5 { fraction } else { 1. - fraction };
+    }
+    // Match the HTML's cubic-bezier(.4, 0, .2, 1).
     if x == 0.0 || x == 1.0 {
         return x;
     }
@@ -33,7 +47,7 @@ pub(super) fn selection_progress(elapsed: f64) -> f32 {
 
 impl SelectionMotion {
     fn at(&self, time: f64) -> (Rect, Vec<f32>) {
-        let progress = selection_progress(time - self.started);
+        let progress = selection_progress(time - self.started, self.steps);
         let point = |a: egui::Pos2, b: egui::Pos2| a + (b - a) * progress;
         let rect = Rect::from_min_max(
             point(self.from.min, self.to.min),
@@ -55,19 +69,54 @@ pub(super) fn selection_group<T: Copy + PartialEq>(
     current: T,
     options: &[(T, &str, f32)],
 ) -> Option<T> {
-    let plain = matches!(
-        id,
-        "auth" | "awg-source" | "vless-source" | "awg-containers"
-    );
+    let plain = (id == "server-technology" && ui.available_width() < 340.)
+        || matches!(
+            id,
+            "auth" | "awg-source" | "vless-source" | "awg-containers"
+        );
+    let through = matches!(id, "server-technology" | "profile-tabs" | "tools-mode");
     let single_row = id == "auth";
+    let inline = id == "setup-method" && ui.layout().main_dir == egui::Direction::LeftToRight;
     let size = if id == "profile-tabs" { 13.0 } else { 12.0 };
-    let id = ui.id().with(id);
+    // Distinct sets of choices can occupy the same slot (e.g. import vs server).
+    let id = options
+        .iter()
+        .fold(ui.id().with(id), |key, (_, label, _)| key.with(label));
     let mut value = None;
     let draw = |ui: &mut Ui| {
         let mut controls = Vec::with_capacity(options.len());
+        let focus = ui.data_mut(|d| d.remove_temp::<usize>(id.with("focus")));
         for &(option, label, width) in options {
             let (rect, response, hover) =
                 control(ui, vec2(width, if plain { 32. } else { 36. }), label);
+            if focus == Some(controls.len()) {
+                response.request_focus();
+            }
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    ui.is_enabled(),
+                    current == option,
+                    tr(label),
+                )
+            });
+            if response.has_focus() && ui.is_enabled() {
+                let delta = ui.input_mut(|input| {
+                    if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                        1
+                    } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                        options.len() - 1
+                    } else {
+                        0
+                    }
+                });
+                if delta != 0 {
+                    let index = (controls.len() + delta) % options.len();
+                    value = Some(options[index].0);
+                    ui.data_mut(|d| d.insert_temp(id.with("focus"), index));
+                    ui.ctx().request_repaint();
+                }
+            }
             if response.clicked() && current != option {
                 value = Some(option);
             }
@@ -83,59 +132,52 @@ pub(super) fn selection_group<T: Copy + PartialEq>(
                 .map(|(i, _)| f32::from(Some(i) == selected))
                 .collect::<Vec<_>>()
         };
-        let (highlight, emphasis) = if let Some(selected) = selected {
-            let target = controls[selected].0;
-            if windows_allows_motion() {
-                let time = ui.input(|input| input.time);
-                let previous = ui.ctx().data(|data| data.get_temp::<SelectionMotion>(id));
-                let mut motion = previous
-                    .filter(|old| old.from_weights.len() == controls.len())
-                    .unwrap_or_else(|| SelectionMotion {
-                        from: target,
-                        to: target,
-                        from_weights: weights(Some(selected)),
-                        selected,
-                        started: time - SELECTION_SECONDS,
-                    });
-                if motion.selected != selected {
-                    let (from, from_weights) = motion.at(time);
-                    motion = SelectionMotion {
-                        from,
-                        to: target,
-                        from_weights,
-                        selected,
-                        started: time,
-                    };
-                } else if motion.to != target {
-                    // Layout alone (resize or language change) must not trigger a selection animation.
-                    motion = SelectionMotion {
-                        from: target,
-                        to: target,
-                        from_weights: weights(Some(selected)),
-                        selected,
-                        started: time - SELECTION_SECONDS,
-                    };
-                }
-                let frame = if time - motion.started < SELECTION_SECONDS {
-                    ui.ctx().request_repaint_after(Duration::from_millis(16));
-                    motion.at(time)
-                } else {
-                    (target, weights(Some(selected)))
-                };
-                ui.ctx().data_mut(|data| data.insert_temp(id, motion));
-                (Some(frame.0), frame.1)
+        // A parent can replace the selected tab without any input in this group.
+        // Only a click or an arrow key here starts a transition.
+        let pass = ui.ctx().cumulative_pass_nr();
+        let time = ui.input(|input| input.time);
+        let previous = ui.data(|data| data.get_temp::<SelectionMotion>(id));
+        let current_index = options.iter().position(|(option, _, _)| *option == current);
+        let mut highlight = selected.map(|index| controls[index].0);
+        let mut emphasis = weights(selected);
+        if let (Some(source), Some(target)) = (current_index, selected) {
+            let previous = previous.filter(|old| {
+                old.last_pass + 1 == pass
+                    && old.selected == source
+                    && old.to == controls[source].0
+                    && time - old.started < SELECTION_SECONDS
+            });
+            let motion = if source != target {
+                let (from, from_weights) = previous
+                    .map(|old| old.at(time))
+                    .unwrap_or_else(|| (controls[source].0, weights(Some(source))));
+                Some(SelectionMotion {
+                    from,
+                    to: controls[target].0,
+                    from_weights,
+                    selected: target,
+                    started: time,
+                    steps: if through { target.abs_diff(source) } else { 1 },
+                    last_pass: pass,
+                })
             } else {
-                (Some(target), weights(Some(selected)))
+                previous
+            };
+            if let Some(mut motion) = motion.filter(|_| motion_enabled(ui.ctx())) {
+                motion.last_pass = pass;
+                let (rect, frame_weights) = motion.at(time);
+                highlight = Some(rect);
+                emphasis = frame_weights;
+                ui.data_mut(|data| data.insert_temp(id, motion));
+                ui.ctx().request_repaint_after(Duration::from_millis(16));
             }
-        } else {
-            (None, weights(None))
-        };
+        }
         if let Some(rect) = highlight {
             ui.painter().rect(
                 rect,
                 8,
                 hover_color(),
-                Stroke::new(1.0_f32, border()),
+                Stroke::new(1.0_f32, mix(border(), accent(), 0.48)),
                 StrokeKind::Inside,
             );
         }
@@ -159,7 +201,10 @@ pub(super) fn selection_group<T: Copy + PartialEq>(
             }
         }
     };
-    if single_row {
+    if inline {
+        let mut draw = draw;
+        draw(ui);
+    } else if single_row {
         ui.horizontal(draw);
     } else {
         ui.horizontal_wrapped(draw);
@@ -192,4 +237,90 @@ pub(super) fn segments(ui: &mut Ui, mode: &mut Mode, enabled: bool) {
             *mode = value;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_direct_selection_moves_highlight() {
+        for group in [
+            "profile-tabs",
+            "server-technology",
+            "tunnel-mode",
+            "auth",
+            "setup-method",
+            "profile-source",
+            "tools-mode",
+            "server-source",
+            "remote",
+            "flux-mode",
+            "awg-containers",
+            "routing",
+        ] {
+            let ctx = egui::Context::default();
+            let draw = |time, current, events| {
+                let frame = ctx.run(
+                    egui::RawInput {
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            selection_group(
+                                ui,
+                                group,
+                                current,
+                                &[
+                                    (0, "Подключение", 126.),
+                                    (1, "Пользователи", 132.),
+                                    (2, "Маршрутизация", 143.),
+                                ],
+                            );
+                        });
+                    },
+                );
+                frame
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r)
+                            if r.fill == hover_color() && r.rect.height() <= 36. =>
+                        {
+                            Some(r.rect)
+                        }
+                        _ => None,
+                    })
+                    .expect("selection")
+            };
+            let first = draw(0., 0, vec![]);
+            let users = draw(0.01, 1, vec![]);
+            assert!(users.left() > first.right(), "{group}");
+            assert_eq!(draw(0.02, 0, vec![]), first, "parent reset in {group}");
+            let pos = users.center();
+            for pressed in [true, false] {
+                draw(
+                    if pressed { 0.03 } else { 0.04 },
+                    0,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                );
+            }
+            let middle = draw(0.24, 1, vec![]);
+            assert!(
+                middle.left() > first.left() && middle.left() < users.left(),
+                "direct click in {group}"
+            );
+            assert_eq!(draw(0.25, 0, vec![]), first, "interrupt in {group}");
+        }
+    }
 }

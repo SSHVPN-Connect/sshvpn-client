@@ -9,6 +9,8 @@ use std::thread::{self, JoinHandle};
 use tunnel::Tunnel;
 use vpn::Vpn;
 pub(crate) enum Connection {
+    #[cfg(windows)]
+    OpenFlux(crate::openflux::Tunnel),
     Awg(awg::Tunnel),
     Socks(Tunnel),
     Vpn(Vpn),
@@ -23,6 +25,8 @@ impl Connection {
             Self::Vpn(vpn) => vpn.poll(),
             #[cfg(windows)]
             Self::Apps(tunnel) => tunnel.poll(),
+            #[cfg(windows)]
+            Self::OpenFlux(tunnel) => tunnel.poll(),
             Self::Awg(tunnel) => tunnel.poll(),
         }
     }
@@ -33,6 +37,8 @@ impl Connection {
             Self::Vpn(vpn) => vpn.is_ready(),
             #[cfg(windows)]
             Self::Apps(tunnel) => tunnel.is_ready(),
+            #[cfg(windows)]
+            Self::OpenFlux(tunnel) => tunnel.is_ready(),
             Self::Awg(tunnel) => tunnel.is_ready(),
         }
     }
@@ -43,6 +49,8 @@ impl Connection {
             Self::Vpn(vpn) => vpn.stop(),
             #[cfg(windows)]
             Self::Apps(tunnel) => tunnel.stop(),
+            #[cfg(windows)]
+            Self::OpenFlux(tunnel) => tunnel.stop(),
             Self::Awg(tunnel) => tunnel.stop(),
         }
     }
@@ -165,6 +173,7 @@ impl Client {
             .keep_selection_on_insert
             .or(Some(updated.entries.len()));
         updated.entries.push(profile);
+        updated.group_servers();
         self.store(updated)?;
         self.load_selection();
         Ok(())
@@ -329,6 +338,13 @@ impl Client {
             if !self.can_edit_profile(index) {
                 return Err("Отключите профиль перед редактированием.".into());
             }
+            let old = &updated.entries[index];
+            if !old.methods.is_empty()
+                && (old.connection.server != profile.connection.server
+                    || old.connection.user != profile.connection.user)
+            {
+                return Err("Для другого сервера создайте отдельный профиль.".into());
+            }
             updated.entries[index] = profile;
         } else {
             return self.append_profile(profile);
@@ -403,6 +419,28 @@ impl Client {
             return stopped;
         }
         false
+    }
+
+    // Use the selected device's adapter and routes, but only the owner's SSH credentials.
+    pub(crate) fn connect_as_ssh(
+        &mut self,
+        index: usize,
+        owner: usize,
+        mode: Mode,
+    ) -> Result<(), String> {
+        self.ensure_saved()?;
+        if self.tunnel.is_some() || self.disconnecting.is_some() {
+            return Err("VPN busy".into());
+        }
+        let mut ssh = self.profiles.at(owner).clone();
+        let device = &self.profiles.entries[index];
+        ssh.connection.validate()?;
+        let secret = Self::connection_secret(&ssh)?;
+        ssh.name = format!("{} · SSH", device.name);
+        ssh.mode = mode;
+        ssh.adapter_id = device.adapter_id;
+        ssh.ipv4_routing = device.ipv4_routing.clone();
+        self.start_connection(ssh, secret, Some(index))
     }
 
     pub(crate) fn connect_profile(&mut self, index: usize) -> Result<(), String> {

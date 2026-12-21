@@ -6,7 +6,7 @@ impl Desktop {
         };
         let profile = &self.client.draft;
         detail_row(ui, "Сервер VLESS", &profile.connection.server);
-        ui.horizontal_wrapped(|ui| {
+        crate::ui::right_actions(ui, |ui| {
             if self.latency.running() {
                 let (rect, _) = ui.allocate_exact_size(vec2(160., 36.), Sense::hover());
                 ui.painter().rect_filled(rect, 10, row());
@@ -27,7 +27,12 @@ impl Desktop {
                     FontId::proportional(12.),
                     text_color(),
                 );
-            } else if compact_pill(ui, "Пинг всех VLESS", 160., false).clicked() {
+            } else if compact_pill(ui, "Проверить VLESS", 172., false)
+                .on_hover_text(if ENGLISH.get() {
+                    "Check all VLESS servers. TCP means only the port responded."
+                } else {
+                    "Проверить все серверы VLESS. Отметка TCP означает, что ответил только порт сервера."
+                }).clicked() {
                 self.latency.start(&self.client.profiles.entries);
             }
             if let Some(sub) = &profile.subscription {
@@ -49,15 +54,6 @@ impl Desktop {
                 }
             }
         });
-        ui.label(
-            RichText::new(if ENGLISH.get() {
-                "HTTPS via VLESS · TCP means only the server port responded"
-            } else {
-                "HTTPS через VLESS · TCP — ответил только порт сервера"
-            })
-            .color(muted())
-            .size(12.),
-        );
         let Some(sub) = &profile.subscription else {
             return;
         };

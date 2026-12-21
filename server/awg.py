@@ -71,6 +71,7 @@ def install():
         run("systemctl", "enable", "--now", "docker", capture=False)
     if not Path("/dev/net/tun").exists():
         raise ValueError("/dev/net/tun is unavailable")
+    print("@step:3", flush=True)
     run("docker", "pull", IMAGE, capture=False)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("", 0))
@@ -80,6 +81,7 @@ def install():
             "--sysctl", "net.ipv4.ip_forward=1", "-p", f"{port}:{port}/udp", "-e", f"PORT={port}"]
     for i in range(1, 5):
         args.extend(["-e", f"H{i}={i * 100000000 + secrets.randbelow(99999999)}"])
+    print("@step:4", flush=True)
     container_id = run(*args, "--entrypoint", "/bin/sh", IMAGE, "-c", START).strip()
     try:
         for _ in range(40):
@@ -135,6 +137,8 @@ def client_config(header, address, private, public, psk, port):
 
 def manage(req):
     action = req["action"]
+    if action == "setup":
+        print("@step:2", flush=True)
     names = run("docker", "ps", "-a", "--format", "{{.Names}}").splitlines() if shutil.which("docker") else []
     containers = [n for n in (AWG, LEGACY) if n in names]
     if not containers:
@@ -145,6 +149,7 @@ def manage(req):
         install()
         containers = [AWG]
     if action == "setup":
+        print("@step:5", flush=True)
         action = "create"
     container = req.get("container") or containers[0]
     if container not in containers:

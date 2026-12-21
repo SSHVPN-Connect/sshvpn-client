@@ -123,9 +123,8 @@ pub(super) fn compact_name(painter: &egui::Painter, name: &str, width: f32, size
 }
 
 pub(super) fn name_tip(ui: &mut Ui, label: &str) {
-    let width = (label.chars().count() as f32 * 14.).clamp(60., 390.);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 20.), Sense::hover());
-    name_text(ui.painter(), rect.left_center(), label, 13., text_color());
+    ui.set_max_width(360.);
+    ui.add(egui::Label::new(RichText::new(label).size(13.)).wrap());
 }
 
 pub(super) fn latency_label(delay: Option<crate::vless::Measurement>) -> String {

@@ -71,8 +71,11 @@ mod editor;
 mod files;
 mod i18n;
 mod names;
+mod openflux;
 mod routing;
 mod selection;
+mod server_access;
+mod services;
 mod updates;
 mod vless_panel;
 mod widgets;
@@ -148,8 +151,8 @@ impl Assets {
         }
         Ok(Self {
             mark: asset!("flow-22"),
-            server: asset!("phosphor/hard-drives-fill"),
-            close: asset!("phosphor/x-circle-fill"),
+            server: asset!("lucide/server"),
+            close: asset!("lucide/x"),
         })
     }
 }
@@ -191,46 +194,48 @@ impl Toast {
     }
 }
 
-// Paint the message without an interactive window over the application.
-// Only the dismiss control owns a hit target.
-fn paint_notice(
-    ctx: &egui::Context,
-    toast: &Toast,
-    bounds: Rect,
-    top: f32,
-    offset: f32,
-    motion: Duration,
-) -> (f32, bool) {
+// Notices occupy the free header slot. The whole surface captures pointer input.
+fn paint_notice(ctx: &egui::Context, toast: &Toast, bounds: Rect, offset: f32) -> bool {
     let id = egui::Id::new(("action_notification", toast.id));
     let color = if toast.error { error_color() } else { mint() };
-    let max_width = (bounds.width() - 24.).clamp(200., 340.);
+    let padding = if toast.error { 90. } else { 60. };
+    let max_width = (bounds.width() - 8.).clamp(110., 340.);
     let mut job = egui::text::LayoutJob::simple(
         toast.message.clone(),
         FontId::proportional(13.),
         text_color(),
-        max_width - 60.,
+        max_width - padding,
     );
-    job.wrap.max_rows = 4;
+    job.wrap.max_rows = 2;
     let galley = ctx.fonts(|fonts| fonts.layout_job(job));
-    let width = (galley.size().x + 60.).min(max_width);
+    let width = (galley.size().x + padding).min(max_width);
     let height = (galley.size().y + 16.).max(36.);
-    let y = ctx.animate_value_with_time(id.with("y"), top, motion.as_secs_f32() * 0.72);
+    let y = bounds.center().y;
     let rect = Rect::from_min_size(
-        pos2(bounds.right() - width - 16. + offset * 36., y),
+        pos2(bounds.right() - width - 4. + offset * 36., y - height / 2.),
         vec2(width, height),
     );
     let close = Rect::from_center_size(rect.right_center() - vec2(15., 0.), vec2(24., 24.));
     let opacity = 1. - offset;
     let clicked = egui::Area::new(id.with("close"))
         .order(egui::Order::Foreground)
-        .fixed_pos(close.min)
+        .fixed_pos(rect.min)
         .constrain(false)
         .movable(false)
         .fade_in(false)
-        .interactable(offset < 0.15)
+        .interactable(true)
         .show(ctx, |ui| {
             ui.set_clip_rect(bounds);
             ui.set_opacity(opacity);
+            ui.set_min_size(rect.size());
+            let body = Rect::from_min_max(rect.min, rect.right_bottom() - vec2(padding - 34., 0.));
+            let hit = ui.interact(body, id.with("body"), Sense::click());
+            if galley.elided {
+                hit.on_hover_ui(|ui| {
+                    ui.set_max_width(360.);
+                    ui.add(egui::Label::new(&toast.message).wrap());
+                });
+            }
             let painter = ui.painter();
             painter.rect_filled(
                 rect.translate(vec2(0., 2.)),
@@ -247,7 +252,11 @@ fn paint_notice(
             paint_action_icon(
                 ui,
                 rect.left_center() + vec2(16., 0.),
-                if toast.error { "×" } else { "Готово" },
+                if toast.error {
+                    "Ошибка"
+                } else {
+                    "Готово"
+                },
                 color,
             );
             painter.galley(
@@ -255,15 +264,27 @@ fn paint_notice(
                 galley.clone(),
                 text_color(),
             );
-            let (r, response, hover) = control(ui, close.size(), tr("Закрыть уведомление"));
+            if toast.error {
+                let mut copy =
+                    ui.new_child(egui::UiBuilder::new().max_rect(close.translate(vec2(-30., 0.))));
+                let (r, response, hover) =
+                    control(&mut copy, close.size(), tr("Скопировать ошибку"));
+                paint_action_icon(
+                    ui,
+                    r.center(),
+                    "Копировать",
+                    mix(muted(), text_color(), hover),
+                );
+                if response.on_hover_text(tr("Скопировать ошибку")).clicked() {
+                    ctx.copy_text(toast.message.clone());
+                }
+            }
+            let mut end = ui.new_child(egui::UiBuilder::new().max_rect(close));
+            ui.expand_to_include_rect(close);
+            let (r, response, hover) = control(&mut end, close.size(), tr("Закрыть уведомление"));
             ui.painter()
                 .rect_filled(r, 7, hover_color().gamma_multiply(hover));
-            for dy in [-4., 4.] {
-                ui.painter().line_segment(
-                    [r.center() + vec2(-4., dy), r.center() + vec2(4., -dy)],
-                    Stroke::new(1.4_f32, muted()),
-                );
-            }
+            paint_action_icon(ui, r.center(), "×", muted());
             response
                 .on_hover_ui(|ui| {
                     ui.label(tr("Закрыть уведомление"));
@@ -274,7 +295,7 @@ fn paint_notice(
                 .clicked()
         })
         .inner;
-    (height, clicked)
+    clicked
 }
 
 enum UpdateJob {
@@ -295,6 +316,9 @@ struct Appearance {
     english: bool,
     last: Option<(String, String)>,
     last_id: Option<String>,
+    last_ssh_mode: Option<Mode>,
+    #[cfg(windows)]
+    last_openflux: Option<(String, bool)>,
     #[cfg(target_os = "macos")]
     recent_nodes: Vec<u64>,
 }
@@ -329,6 +353,8 @@ fn draw_crown(ui: &Ui, center: egui::Pos2) {
 pub struct Desktop {
     appearance: Appearance,
     client: Client,
+    profile_search: String,
+    setup_minimized: bool,
     new_profile_editor: Option<Client>,
     profile_setup: Option<JoinHandle<Result<crate::SavedProfile, String>>>,
     assets: Assets,
@@ -338,22 +364,31 @@ pub struct Desktop {
     access: crate::invite_ui::InviteUi,
     access_owner: Option<String>,
     profile_tab: ProfileTab,
+    server_ssh_socks: bool,
+    server_view: Option<(usize, String, dashboard::Technology)>,
+    access_panel: server_access::Access,
+    openflux: openflux::Panel,
     tools: tools::Tools,
     awg_server: awg_server::Manager,
     self_hosted: bool,
     vless_host: Option<vless_server::Form>,
+    hosted_access: usize,
+    method_setup: bool,
+    pending_vless_owner: Option<crate::SavedProfile>,
+    setup_progress: crate::invites::SetupProgress,
     awg_setup: Option<JoinHandle<Result<awg_server::Setup, String>>>,
     latency: crate::vless::Latency,
     pending_switch: Option<(usize, Option<usize>, bool)>,
     switched_profile: bool,
-    expanded_groups: std::collections::HashSet<ProfileGroup>,
-    sidebar_selection: Option<(usize, ProfileGroup)>,
+    failed_connection: bool,
+
     routing: Option<crate::profiles::Ipv4Routing>,
     site_picker: route_sites::Picker,
     ru_ranges: Option<Result<crate::ru_ranges::RuRanges, String>>,
     ru_worker: Option<JoinHandle<Result<crate::ru_ranges::RuRanges, String>>>,
     animate_connection: bool,
     toasts: Vec<Toast>,
+    connected_since: Option<Instant>,
     next_toast_id: u64,
     #[cfg(target_os = "macos")]
     menu_state: Vec<u8>,
@@ -405,6 +440,7 @@ impl Desktop {
         }
         ctx.set_fonts(fonts);
         ctx.style_mut(|style| {
+            style.animation_time = ENTER_SECONDS as f32;
             for (role, size) in [
                 (egui::TextStyle::Body, 14.0),
                 (egui::TextStyle::Small, 12.0),
@@ -417,6 +453,8 @@ impl Desktop {
         Ok(Self {
             appearance,
             client,
+            profile_search: String::new(),
+            setup_minimized: false,
             new_profile_editor: None,
             profile_setup: None,
             assets: Assets::load(ctx)?,
@@ -426,22 +464,30 @@ impl Desktop {
             access: crate::invite_ui::InviteUi::default(),
             access_owner: None,
             profile_tab: ProfileTab::default(),
+            server_view: None,
+            server_ssh_socks: false,
+            access_panel: Default::default(),
+            openflux: Default::default(),
             tools: Default::default(),
             awg_server: Default::default(),
             self_hosted: false,
             vless_host: None,
+            hosted_access: 0,
+            method_setup: false,
+            pending_vless_owner: None,
+            setup_progress: Default::default(),
             awg_setup: None,
             latency: Default::default(),
             pending_switch: None,
             switched_profile: false,
-            expanded_groups: Default::default(),
-            sidebar_selection: None,
+            failed_connection: false,
             routing: None,
             site_picker: Default::default(),
             ru_ranges: None,
             ru_worker: None,
             animate_connection: windows_allows_motion(),
             toasts: Vec::new(),
+            connected_since: None,
             next_toast_id: 0,
             #[cfg(target_os = "macos")]
             menu_state: Vec::new(),
@@ -487,6 +533,10 @@ impl Desktop {
         };
         ctx.set_theme(theme);
         ctx.set_visuals_of(theme, visuals);
+        ctx.style_mut(|style| {
+            style.spacing.scroll.bar_inner_margin = 9.;
+            style.spacing.scroll.bar_outer_margin = 3.;
+        });
     }
 
     fn save_appearance(&self) {
@@ -573,6 +623,48 @@ impl Desktop {
         }
     }
 
+    fn toggle_header(&mut self, last: Option<usize>) {
+        #[cfg(windows)]
+        if self.client.tunnel.is_none() && !self.closing && self.client.disconnecting.is_none() {
+            if let Some((host, socks)) = self.appearance.last_openflux.clone() {
+                let target = self.client.profiles.all().position(|p| {
+                    p.openflux_host.as_ref() == Some(&host)
+                        && p.connection.server == host
+                        && p.openflux_secret.is_some()
+                });
+                if let Some(i) = target {
+                    if self.guard_routing() {
+                        let result = openflux::connect(&mut self.client, i, socks);
+                        self.client.report(result, None);
+                    }
+                    return;
+                }
+            }
+        }
+        if self.client.tunnel.is_none() && !self.closing && self.client.disconnecting.is_none() {
+            if let Some(mode) = self
+                .appearance
+                .last_ssh_mode
+                .filter(|m| matches!(m, Mode::SystemVpn | Mode::Socks5))
+            {
+                if let Some((index, owner)) = last
+                    .and_then(|i| openflux::profile_owner(&self.client.profiles, i).map(|o| (i, o)))
+                    .filter(|(i, o)| i != o)
+                {
+                    if self.guard_routing() {
+                        let result = self.client.connect_as_ssh(index, owner, mode);
+                        self.client.report(result, None);
+                    }
+                } else {
+                    self.client
+                        .report(Err("SSH: доступ к серверу недоступен.".into()), None);
+                }
+                return;
+            }
+        }
+        self.change_connection(last.or(self.client.profiles.selected));
+    }
+
     fn change_connection(&mut self, index: Option<usize>) {
         if self.closing || self.client.disconnecting.is_some() {
             return;
@@ -586,13 +678,19 @@ impl Desktop {
         } else if let Some(index) = index {
             self.client.connect_profile(index)
         } else {
-            self.client.editing = true;
+            self.new_profile();
             Ok(())
         };
         self.client.report(result, None);
     }
 
     fn new_profile(&mut self) {
+        if self.setup_pending() {
+            self.setup_minimized = false;
+            return;
+        }
+        self.method_setup = false;
+        self.hosted_access = 0;
         self.self_hosted = false;
         self.vless_host = None;
         if !self.guard_routing() {
@@ -613,32 +711,42 @@ impl Desktop {
         } else {
             Duration::ZERO
         };
-        let screen = ctx.screen_rect();
-        let compact = screen.width() < 840. || screen.height() < 600.;
-        let limit: usize = if compact { 2 } else { 3 };
+        let limit: usize = 1;
         self.toasts.retain(|toast| toast.expires + motion > now);
         // Start each timer only when there is room to display the notice.
+        self.client.notices.dedup();
         let count = limit
             .saturating_sub(self.toasts.len())
             .min(self.client.notices.len());
         for (message, error) in self.client.notices.drain(..count) {
+            let message = localized_notice(message);
+            if self
+                .toasts
+                .iter()
+                .any(|t| t.error == error && t.message == message && t.expires > now)
+            {
+                continue;
+            }
             self.next_toast_id += 1;
             self.toasts.push(Toast {
                 id: self.next_toast_id,
-                message: localized_notice(message),
+                message,
                 error,
                 entered: now,
                 // Start sliding out early enough to finish within the lifetime.
-                expires: now + TOAST_LIFETIME - motion,
+                expires: now
+                    + if error {
+                        Duration::from_secs(6)
+                    } else {
+                        TOAST_LIFETIME
+                    }
+                    - motion,
                 exit_from: 0.0,
             });
         }
-        // Align with the free end of the tab row, below the profile toolbar.
-        let mut top = bounds.top() + if bounds.width() < 632. { 126. } else { 76. };
         for toast in &mut self.toasts {
             let offset = toast.offset(now, motion);
-            let (height, clicked) = paint_notice(ctx, toast, bounds, top, offset, motion);
-            top += height + 6.;
+            let clicked = paint_notice(ctx, toast, bounds, offset);
             if clicked && now < toast.expires {
                 toast.expires = now;
                 toast.exit_from = offset;
@@ -652,9 +760,14 @@ impl Desktop {
     }
 
     fn paint(&mut self, ctx: &egui::Context) {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("motion-enabled"), self.animate_connection));
+        self.openflux.poll(ctx, &mut self.client);
+        self.access_panel
+            .services
+            .poll(ctx, &mut self.client, &mut self.openflux);
         self.tools.poll(ctx, &mut self.client);
-        if self.new_profile_editor.is_none() && self.awg_server.poll(ctx, &mut self.client) {
-            self.expanded_groups.insert(ProfileGroup::Awg);
+        if self.new_profile_editor.is_none() {
+            self.awg_server.poll(ctx, &mut self.client);
         }
         self.latency.poll();
         if self.latency.running() {
@@ -665,10 +778,51 @@ impl Desktop {
             .frame(rounded(card(), 0, 0))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                self.appbar(ui);
+                if self
+                    .client
+                    .tunnel
+                    .as_ref()
+                    .is_some_and(Connection::is_ready)
+                {
+                    self.connected_since.get_or_insert_with(Instant::now);
+                    ctx.request_repaint_after(Duration::from_secs(1));
+                } else {
+                    self.connected_since = None;
+                }
+                notice_bounds = self.appbar(ui);
+                notice_bounds.min.y = 0.;
+                notice_bounds.max.y = ui.cursor().top();
                 divider(ui);
+                if self.setup_minimized && self.setup_pending() {
+                    let step = self.setup_progress.stage();
+                    let kind = if self.awg_setup.is_some() {
+                        "AWG"
+                    } else if self.vless_host.is_some() {
+                        "VLESS"
+                    } else {
+                        "SSH"
+                    };
+                    let subscription = self
+                        .new_profile_editor
+                        .as_ref()
+                        .is_some_and(|e| e.draft.mode == Mode::Vless)
+                        && self.vless_host.is_none();
+                    let label = if subscription {
+                        tr("Загрузка подписки…").to_owned()
+                    } else if ENGLISH.get() {
+                        format!("Setup · {kind}  {step}/5")
+                    } else {
+                        format!("Установка · {kind}  {step}/5")
+                    };
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.);
+                        if compact_pill(ui, &label, 218., false).clicked() {
+                            self.setup_minimized = false;
+                        }
+                    });
+                }
                 let mut content = ui.available_rect_before_wrap();
-                let width = (content.width() * 0.22).clamp(184.0, 226.0);
+                let width = (content.width() * 0.20).clamp(184.0, 208.0);
                 let sidebar = Rect::from_min_size(content.min, vec2(width, content.height()));
                 ui.painter().rect_filled(sidebar, 0, rail());
                 ui.painter().line_segment(
@@ -682,41 +836,49 @@ impl Desktop {
                 );
                 self.profile_sidebar(&mut left);
                 content.min.x = sidebar.right();
-                notice_bounds = content;
+
                 let mut main = ui.new_child(
                     egui::UiBuilder::new()
                         .id_salt(("main", self.tools.page))
                         .max_rect(content),
                 );
                 main.set_clip_rect(content);
-                let ui = &mut main;
-                let viewport_bottom = content.bottom();
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        egui::Frame::NONE
-                            .inner_margin(egui::Margin::symmetric(16, 16))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.spacing_mut().item_spacing = vec2(8., 8.);
-                                if self.tools.page == 0 {
-                                    self.dashboard(ui, viewport_bottom);
-                                } else {
-                                    self.tools.paint(ui, &self.client);
-                                }
-                            });
-                    });
+                screen_body(&mut main, "page", self.tools.page.into(), |ui| {
+                    let viewport_bottom = content.bottom();
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            egui::Frame::NONE
+                                .inner_margin(egui::Margin::symmetric(16, 16))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.spacing_mut().item_spacing = vec2(8., 8.);
+                                    if self.tools.page == 0 {
+                                        self.dashboard(ui, viewport_bottom);
+                                    } else {
+                                        self.tools.paint(ui, &self.client);
+                                    }
+                                });
+                        });
+                });
             });
         if let Some(mut editor) = self.new_profile_editor.take() {
+            let background = self.setup_minimized;
             std::mem::swap(&mut self.client, &mut editor);
-            self.editor(ctx);
+            self.editor(ctx, Some(&editor));
             std::mem::swap(&mut self.client, &mut editor);
             self.client.notices.append(&mut editor.notices);
             if !editor.editing {
-                if editor.profiles.entries.len() > self.client.profiles.entries.len() {
+                self.setup_minimized = false;
+                self.method_setup = false;
+                if editor.profiles.selected.is_some() {
                     self.client.profiles = editor.profiles;
-                    if self.client.tunnel.is_none() {
-                        self.client.load_selection();
+                    if !background {
+                        self.profile_search.clear();
+                        self.server_view = None;
+                    }
+                    self.client.load_selection();
+                    if !background && self.client.tunnel.is_none() {
                         self.discard_routing();
                         self.tools.page = 0;
                         self.profile_tab = ProfileTab::Connection;
@@ -726,7 +888,7 @@ impl Desktop {
                 self.new_profile_editor = Some(editor);
             }
         } else if self.client.editing {
-            self.editor(ctx);
+            self.editor(ctx, None);
         }
 
         if !self.invitations.is_import_open() {
@@ -737,6 +899,7 @@ impl Desktop {
         }
         self.confirm_profile_deletion(ctx);
         self.update_dialog(ctx);
+        finish_modals(ctx);
         self.show_toasts(ctx, notice_bounds);
     }
 }
@@ -801,7 +964,12 @@ impl eframe::App for Desktop {
                 self.client.disconnect();
             }
         }
-        let stopped = self.client.poll_disconnect(self.pending_switch.is_some());
+        let stopped = self
+            .client
+            .poll_disconnect(self.pending_switch.is_some() || self.failed_connection);
+        if self.client.disconnecting.is_none() {
+            self.failed_connection = false;
+        }
         if self.client.disconnecting.is_none() {
             if let Some(installer) = self.pending_installer.take() {
                 if stopped && !self.closing && self.client.tunnel.is_none() {
@@ -838,11 +1006,27 @@ impl eframe::App for Desktop {
                     quick_menu::ssh_menu_reveal_error();
                 }
                 self.switched_profile = false;
+                self.failed_connection = true;
                 self.client.report(Err(error), None);
                 self.client.disconnect();
             } else {
                 if (!was_ready || self.switched_profile) && tunnel.is_ready() {
                     if let Some(profile) = &self.client.active_profile {
+                        #[cfg(windows)]
+                        {
+                            self.appearance.last_openflux = match tunnel {
+                                Connection::OpenFlux(t) => Some((t.host.clone(), t.port.is_some())),
+                                _ => None,
+                            };
+                        }
+                        self.appearance.last_ssh_mode = profile
+                            .index
+                            .and_then(|i| self.client.profiles.entries.get(i))
+                            .filter(|p| {
+                                matches!(p.mode, Mode::Awg | Mode::Vless)
+                                    && matches!(profile.mode, Mode::SystemVpn | Mode::Socks5)
+                            })
+                            .map(|_| profile.mode);
                         self.appearance.last_id = profile
                             .index
                             .and_then(|i| self.client.profiles.entries.get(i))

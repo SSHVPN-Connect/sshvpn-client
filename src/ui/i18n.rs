@@ -1,5 +1,35 @@
 use super::*;
 pub(super) fn localized_notice(message: String) -> String {
+    if message.contains("UNPROTECTED PRIVATE KEY FILE!") {
+        return if ENGLISH.get() {
+            "SSH rejected the key. Restrict access to the private key file to your account."
+        }else{
+            "SSH отклонил ключ. Оставьте доступ к файлу приватного ключа только для своей учётной записи."
+        }.to_owned();
+    }
+    if message.contains("Permission denied (publickey)") {
+        return if ENGLISH.get() {
+            "The server rejected the SSH key. Check your username and key."
+        } else {
+            "Сервер отклонил SSH-ключ. Проверьте имя пользователя и выбранный ключ."
+        }
+        .to_owned();
+    }
+    if message.contains("os error 10048") && message.contains("127.0.0.1:") {
+        let port = message
+            .split_once("127.0.0.1:")
+            .unwrap()
+            .1
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .unwrap_or("");
+        return if ENGLISH.get() {
+            format!("Local port {port} is in use. Close the other proxy and try again.")
+        } else {
+            format!("Порт {port} занят. Закройте другой прокси и повторите подключение.")
+        };
+    }
+
     if ENGLISH.get() {
         if let Some((route, _)) = message
             .strip_prefix("В списке есть IP из РФ (")
@@ -125,6 +155,7 @@ pub(crate) fn tr(label: &str) -> &str {
         "SSH: проверьте доступ и Python 3.10+ на сервере." => "SSH: check access and Python 3.10+ on the server.",
         "Профили" => "Profiles",
         "Управление сервером" => "Server management",
+        "Владелец сервера" => "Server owner",
         "Выбранный профиль" => "Selected profile",
         "Активный профиль" => "Active profile",
         "Подключается профиль" => "Connecting profile",
@@ -164,6 +195,8 @@ pub(crate) fn tr(label: &str) -> &str {
         "Список CIDR" => "CIDR list",
         "По приложениям" => "Per app",
         "Приглашение" => "Invitation",
+        "Профиль" => "Profile",
+        "Сервер" => "Server",
         "Сервер SSH" => "SSH server",
         "Вход" => "Sign-in",
         "По приглашению" => "By invitation",
@@ -206,6 +239,11 @@ pub(crate) fn tr(label: &str) -> &str {
             "Disconnect the VPN to change routes."
         }
         "Отмена" => "Cancel",
+        "Сохранить и настроить" => "Save and set up",
+        "При сохранении установим компоненты VPN и приглашений на сервер." => "Saving installs VPN and invitation components on the server.",
+        "Закрыть пользователю доступ к серверу" => "Revoke this user’s server access",
+        "Заменить ключи. Старая конфигурация перестанет работать." => "Replace keys. The old configuration will stop working.",
+        "Снова разрешить подключение к серверу" => "Allow this user to connect again",
         "Сохранить" => "Save",
         "Закрыть" => "Close",
         "Редактировать профиль" => "Edit profile",
@@ -289,8 +327,8 @@ pub(crate) fn tr(label: &str) -> &str {
         "Настроить AWG" => "Set up AWG",
         "Копировать .conf" => "Copy .conf",
         "Конфигурация AWG скопирована." => "AWG configuration copied.",
-        "SSH root · Docker и AmneziaWG установятся, если их ещё нет. Будет создан отдельный профиль устройства." =>
-            "Root SSH · Install Docker and AmneziaWG if missing and create a separate device profile.",
+        "Для настройки нужен root. При необходимости установим Docker и AmneziaWG." =>
+            "Root access is required. Docker and AmneziaWG will be installed if needed.",
         "Проверяем Docker и настраиваем AmneziaWG…" => "Checking Docker and configuring AmneziaWG…",
         "Одноразовое · 30 минут" => "Single-use · 30 minutes",
         "Готово" => "Done",
@@ -341,8 +379,8 @@ pub(crate) fn tr(label: &str) -> &str {
         "Открыть .conf" => "Open .conf",
         "Сервер AWG" => "AWG endpoint",
         "Вставьте ссылку vpn:// или конфигурацию с одним [Peer]." => "Paste a vpn:// link or a configuration with one [Peer].",
-        "Конфигурация сохранена. Оставьте поле пустым, чтобы сохранить ключи." => "Leave this field empty to keep the saved configuration.",
-        "Маршруты из AllowedIPs. Список CIDR может только сузить их." => "Uses AllowedIPs from the profile. A CIDR list can only narrow those routes.",
+        "Оставьте поле пустым, чтобы сохранить текущие ключи." => "Leave this field empty to keep the saved configuration.",
+        "Можно выбрать только адреса, разрешённые в профиле AWG." => "Only addresses allowed by the AWG profile can be selected.",
         "AWG: выберите .conf или вставьте конфигурацию либо ссылку vpn://." => "AWG: choose a .conf file or paste a configuration or vpn:// link.",
         "AWG: проверьте файл .conf, один раздел [Peer], ключи и AllowedIPs." => "AWG: check the .conf file, a single [Peer], keys and AllowedIPs.",
         "AWG: сервер не подтвердил соединение за 22 секунды." => "AWG: no handshake from the server within 22 seconds.",
@@ -360,7 +398,8 @@ pub(crate) fn tr(label: &str) -> &str {
         "Не удалось загрузить подписку VLESS по HTTPS." => "Could not download the VLESS subscription over HTTPS.",
         "В подписке нет поддерживаемых узлов VLESS." => "No supported VLESS servers in this subscription.",
         "В подписке больше 1024 узлов." => "The subscription contains more than 1024 servers.",
-        "Пинг всех VLESS" => "Ping all VLESS",
+        "Проверить VLESS" => "Check VLESS",
+        "Из профиля" => "From profile",
         "Проверка" => "Testing",
         "Сервер VLESS" => "VLESS server",
         "Обновить подписку" => "Refresh subscription",
@@ -421,7 +460,7 @@ pub(crate) fn tr(label: &str) -> &str {
         "Необязательно" => "Optional",
         "Если требуется" => "If required",
         "Забыть пароль" => "Forget password",
-        "Пароль сохранён. Введите новый, чтобы заменить его." => {
+        "Пароль сохранён. Для замены введите новый." => {
             "A password is saved. Enter a new one to replace it."
         }
         "Локальный порт SOCKS5" => "Local SOCKS5 port",
@@ -439,7 +478,7 @@ pub(crate) fn tr(label: &str) -> &str {
         "Через VPN пойдёт весь IPv4-трафик устройства." => {
             "All IPv4 traffic uses the VPN."
         }
-        "VPN обслуживает весь IPv4-трафик за пределами исключённых диапазонов." => {
+        "Весь IPv4-трафик, кроме исключений, идёт через VPN." => {
             "All IPv4 traffic outside the exclusions uses the VPN."
         }
         "Загрузка списка IPv4 РФ…" => "Loading Russian IPv4 ranges…",
@@ -447,7 +486,11 @@ pub(crate) fn tr(label: &str) -> &str {
             "Using the IPdeny fallback list."
         }
         "Повторить" => "Retry",
-        "Нет записи в журнале" => "No log entry",
+        "Нет данных" => "No data",
+        "Поиск профилей" => "Find profiles",
+        "Профили не найдены" => "No matching profiles",
+        "Свернуть" => "Minimize",
+        "Скопировать ошибку" => "Copy error",
         "Ещё не подключался" => "Never connected",
         "Убрать выбранные приложения" => "Remove selected apps",
         "Пароль SSH или фраза ключа" => "SSH password or private key passphrase",

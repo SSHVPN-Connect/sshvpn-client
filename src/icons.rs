@@ -1,4 +1,4 @@
-// Phosphor 2.1.1, MIT (assets/phosphor/LICENSE). White masks inherit the UI tint.
+// Lucide 0.468.0, ISC/MIT (assets/lucide/LICENSE). White masks inherit the UI tint.
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -11,100 +11,120 @@ macro_rules! glyph {
     ($name:literal) => {
         Icon {
             name: $name,
-            svg: include_bytes!(concat!("../assets/phosphor/", $name, "-fill.svg")),
+            svg: include_bytes!(concat!("../assets/lucide/", $name, ".svg")),
         }
     };
 }
 
-pub(super) fn action_icon(label: &str) -> Icon {
-    match label {
-        "Новый профиль" => glyph!("plus-circle"),
-        "Редактировать" | "Переименовать" | "Редактировать профиль" =>
+pub(super) fn action_icon(label: &str) -> Option<Icon> {
+    Some(match label {
+        "Этот сервер" | "This server" | "Сервер" | "Server" | "Свой сервер" =>
         {
-            glyph!("pencil-simple")
+            glyph!("server")
         }
+        "Мои серверы" | "My servers" => glyph!("server-cog"),
+        "Добавить сервер" | "Add server" | "Новый профиль" =>
+        {
+            glyph!("plus")
+        }
+        "Редактировать" | "Редактировать профиль" => {
+            glyph!("pencil")
+        }
+        "Переименовать" => glyph!("text-cursor-input"),
         "Добавить" => glyph!("user-plus"),
         "Щит плюс" | "Восстановить доступ" => glyph!("shield-plus"),
         "Щит минус" | "Отозвать" | "Подтвердить отзыв" => {
-            glyph!("shield-slash")
+            glyph!("shield-off")
         }
-        "Поделиться" => glyph!("share-network"),
+        "Поделиться" => glyph!("share-2"),
         "Удалить Zapret"
         | "Remove Zapret"
         | "Подтвердить удаление"
         | "Confirm removal"
         | "Удалить"
         | "Удалить профиль"
-        | "Забыть пароль" => glyph!("trash"),
-        "Отмена" | "Закрыть" | "Close" | "×" => glyph!("x-circle"),
+        | "Забыть пароль" => glyph!("trash-2"),
+        "Забыть подключение" | "Forget connection" => glyph!("list-minus"),
+        "Отмена" | "Закрыть" | "Close" | "×" => glyph!("x"),
         "Информация" => glyph!("info"),
-        "Назад" | "Back" | "Отменить изменения" => glyph!("arrow-left"),
-        "Подключить" | "Подключение" | "Подключение к серверу" =>
+        "Ошибка" => glyph!("circle-alert"),
+        "Назад" | "Back" => glyph!("arrow-left"),
+        "Отменить изменения" => glyph!("undo-2"),
+        "Подключить" | "Отключить" => glyph!("power"),
+        "Подключение" | "Подключение к серверу" => glyph!("plug"),
+        "Zapret" => glyph!("zap"),
+        "Установить" | "Install" | "Установить Zapret" | "Загрузить обновление" =>
         {
-            glyph!("plugs-connected")
+            glyph!("download")
         }
-        "Zapret" => glyph!("lightning"),
-        "Установить Zapret" => glyph!("download-simple"),
-        "Отключить" => glyph!("stop-circle"),
+        "Остановить узел" | "Stop node" => glyph!("circle-stop"),
+        "Запустить узел" | "Start node" | "Resume" | "Продолжить" => {
+            glyph!("play")
+        }
+        "Пауза" | "Pause" => glyph!("pause"),
         "Подождите…" => glyph!("hourglass"),
-        "Пересоздать"
-        | "Обновить"
+        "Позже" => glyph!("clock"),
+        "Пересоздать" | "Повторить" => glyph!("rotate-cw"),
+        "Обновить"
         | "Обновить список"
         | "Обновить все"
         | "Обновить сервер"
+        | "Обновить подписку"
         | "Проверить обновления Zapret"
         | "Проверить обновления"
-        | "Проверяю обновления…" => glyph!("arrows-clockwise"),
+        | "Проверяю обновления…" => glyph!("refresh-cw"),
+        "Копировать ссылку" | "Copy link" => glyph!("link-2"),
         "Копировать" | "Копировать .conf" | "Copy" => glyph!("copy"),
-        "Создать приглашение" | "Активировать" => {
-            glyph!("envelope-simple")
-        }
-        "По приглашению" => glyph!("envelope"),
+        "Создать приглашение" => glyph!("send"),
+        "Активировать" => glyph!("ticket-check"),
+        "По приглашению" => glyph!("mail"),
         "Открыть .conf" | "Выбрать файл (.exe)" | "Выбрать файл" => {
             glyph!("folder-open")
         }
+        "Импорт конфигурации" => glyph!("file-input"),
         "Пользователи" => glyph!("users"),
-        "Пересоздать конфигурацию" | "Пароль SSH" | "SSH-ключ" => {
-            glyph!("key")
-        }
-        "Маршрутизация" => glyph!("path"),
-        "Весь IPv4-трафик" | "Сайты" | "Sites" | "RKN Block Checker" => {
-            glyph!("globe")
-        }
-        "Список CIDR" | "AllowedIPs" => glyph!("tree-structure"),
-        "Запущенные приложения" | "По приложениям" => {
-            glyph!("squares-four")
-        }
-        "SSH (VPN)" | "AmneziaVPN" => glyph!("shield-check"),
-        "SOCKS5" => glyph!("arrows-left-right"),
-        "SSH" | "Ввести IP" | "Enter IP" => glyph!("terminal-window"),
-        "AWG" | "AmneziaWG" => glyph!("lock-key"),
+        "Пересоздать конфигурацию" => glyph!("key-round"),
+        "Пароль SSH" => glyph!("lock-keyhole"),
+        "Управление сервером" => glyph!("server-cog"),
+        "SSH-ключ" | "Приватный ключ" => glyph!("key-round"),
+        "Маршрутизация" => glyph!("route"),
+        "OpenFlux" => glyph!("waves"),
+        "Весь IPv4-трафик" | "Сайты" | "Sites" => glyph!("globe"),
+        "RKN Block Checker" => glyph!("scan-search"),
+        "Список CIDR" => glyph!("network"),
+        "Из профиля" => glyph!("file-check-2"),
+        "Запущенные приложения" => glyph!("monitor"),
+        "По приложениям" => glyph!("layout-grid"),
+        "SSH (VPN)" | "System VPN" | "AmneziaVPN" => glyph!("shield-check"),
+        "SOCKS5" => glyph!("arrow-left-right"),
+        "SSH" => glyph!("terminal"),
+        "Ввести IP" | "Enter IP" => glyph!("square-pen"),
+        "AWG" | "AmneziaWG" => glyph!("shield"),
         "VLESS" => glyph!("link"),
-        "Сервер" | "Server" | "Мои серверы" | "My servers" => {
-            glyph!("hard-drives")
-        }
         "Моя сеть" | "Network" | "Сеть на сервере" | "Server network" => {
-            glyph!("wifi-high")
+            glyph!("wifi")
         }
-        "Доступность" | "Reachability" => glyph!("plugs-connected"),
+        "Доступность" | "Reachability" => glyph!("activity"),
         "QR-код" | "QR code" => glyph!("qr-code"),
-        "Владелец" => glyph!("crown-simple"),
+        "Владелец" => glyph!("crown"),
         "Светлая тема" => glyph!("sun"),
         "Тёмная тема" => glyph!("moon"),
-        "Настроить" | "Настройки" => glyph!("gear-six"),
-        s if s.starts_with("Скачать") || s.starts_with("Save .") => {
-            glyph!("download-simple")
-        }
+        "Настроить" | "Настройки" => glyph!("settings"),
+        "Готово" | "Применить" => glyph!("check"),
+        s if s.starts_with("Сохранить") => glyph!("save"),
+        s if s.starts_with("Скачать") || s.starts_with("Save .") => glyph!("download"),
         s if s.starts_with("Проверить") || s.starts_with("Check ") => glyph!("gauge"),
-        _ => glyph!("check-circle"),
-    }
+        s if s.starts_with("Настроить ") || s.starts_with("Set up ") => glyph!("settings"),
+        s if s.starts_with("Добавить") || s.starts_with("Add ") => glyph!("plus"),
+        _ => return None,
+    })
 }
 
 // One high-resolution alpha mask per glyph. Tab emphasis animates tint and size.
 const SIDE: usize = 40;
+pub(super) const ICON_SIZE: f32 = 18.;
 fn mask(svg: &[u8]) -> Vec<u8> {
-    let tree =
-        resvg::usvg::Tree::from_data(svg, &Default::default()).expect("bundled Phosphor SVG");
+    let tree = resvg::usvg::Tree::from_data(svg, &Default::default()).expect("bundled Lucide SVG");
     let mut image = resvg::tiny_skia::Pixmap::new(SIDE as u32, SIDE as u32).unwrap();
     resvg::render(
         &tree,
@@ -126,8 +146,10 @@ fn white_mask(size: [usize; 2], alpha: &[u8]) -> egui::ColorImage {
 }
 
 pub(super) fn paint(ui: &Ui, center: egui::Pos2, label: &str, tint: Color32, weight: f32) {
-    let icon = action_icon(label);
-    let id = egui::Id::new(("phosphor", icon.name));
+    let Some(icon) = action_icon(label) else {
+        return;
+    };
+    let id = egui::Id::new(("lucide", icon.name));
     let texture = ui
         .ctx()
         .data(|d| d.get_temp::<egui::TextureHandle>(id))
@@ -140,7 +162,7 @@ pub(super) fn paint(ui: &Ui, center: egui::Pos2, label: &str, tint: Color32, wei
             ui.ctx().data_mut(|d| d.insert_temp(id, handle.clone()));
             handle
         });
-    let side = 20. + weight.clamp(0., 1.);
+    let side = ICON_SIZE + weight.clamp(0., 1.);
     ui.painter().image(
         texture.id(),
         Rect::from_center_size(center, vec2(side, side)),
@@ -150,48 +172,72 @@ pub(super) fn paint(ui: &Ui, center: egui::Pos2, label: &str, tint: Color32, wei
 }
 
 #[test]
-fn filled_icons_render_with_clear_margins() {
+fn bundled_icons_render_with_clear_margins() {
     for icon in [
+        glyph!("activity"),
         glyph!("arrow-left"),
-        glyph!("arrows-clockwise"),
-        glyph!("arrows-left-right"),
-        glyph!("check-circle"),
+        glyph!("arrow-left-right"),
+        glyph!("check"),
+        glyph!("circle-alert"),
+        glyph!("circle-stop"),
+        glyph!("clock"),
         glyph!("copy"),
-        glyph!("crown-simple"),
-        glyph!("download-simple"),
-        glyph!("envelope"),
-        glyph!("envelope-simple"),
+        glyph!("crown"),
+        glyph!("download"),
+        glyph!("eye"),
+        glyph!("eye-off"),
+        glyph!("file-check-2"),
+        glyph!("file-input"),
         glyph!("folder-open"),
         glyph!("gauge"),
-        glyph!("gear-six"),
         glyph!("globe"),
-        glyph!("hard-drives"),
         glyph!("hourglass"),
         glyph!("info"),
-        glyph!("key"),
-        glyph!("lightning"),
+        glyph!("key-round"),
+        glyph!("layout-grid"),
         glyph!("link"),
-        glyph!("lock-key"),
+        glyph!("link-2"),
+        glyph!("list"),
+        glyph!("list-minus"),
+        glyph!("lock-keyhole"),
+        glyph!("mail"),
+        glyph!("monitor"),
         glyph!("moon"),
-        glyph!("path"),
-        glyph!("pencil-simple"),
-        glyph!("plugs-connected"),
-        glyph!("plus-circle"),
+        glyph!("network"),
+        glyph!("pause"),
+        glyph!("pencil"),
+        glyph!("play"),
+        glyph!("plug"),
+        glyph!("plus"),
+        glyph!("power"),
         glyph!("qr-code"),
-        glyph!("share-network"),
+        glyph!("refresh-cw"),
+        glyph!("rotate-cw"),
+        glyph!("route"),
+        glyph!("save"),
+        glyph!("scan-search"),
+        glyph!("send"),
+        glyph!("server"),
+        glyph!("server-cog"),
+        glyph!("settings"),
+        glyph!("share-2"),
+        glyph!("shield"),
         glyph!("shield-check"),
+        glyph!("shield-off"),
         glyph!("shield-plus"),
-        glyph!("shield-slash"),
-        glyph!("squares-four"),
-        glyph!("stop-circle"),
+        glyph!("square-pen"),
         glyph!("sun"),
-        glyph!("terminal-window"),
-        glyph!("trash"),
-        glyph!("tree-structure"),
+        glyph!("terminal"),
+        glyph!("text-cursor-input"),
+        glyph!("ticket-check"),
+        glyph!("trash-2"),
+        glyph!("undo-2"),
         glyph!("user-plus"),
         glyph!("users"),
-        glyph!("wifi-high"),
-        glyph!("x-circle"),
+        glyph!("waves"),
+        glyph!("wifi"),
+        glyph!("x"),
+        glyph!("zap"),
     ] {
         let pixels = mask(icon.svg);
         assert!(pixels.contains(&255), "empty icon: {}", icon.name);

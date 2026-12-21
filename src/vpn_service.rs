@@ -43,6 +43,7 @@ pub(crate) enum ServiceRequest {
     System(Request),
     Awg(crate::awg::Request),
     Vless(crate::awg::Request),
+    OpenFlux(crate::openflux::Config),
     Apps {
         server: Ipv4Addr,
         port: u16,
@@ -245,7 +246,10 @@ impl Channel {
         // Once submitted, let setup finish and pass the live channel to the
         // disconnect worker so cancellation also waits for route cleanup.
         channel.send(&payload).map_err(|error| error.to_string())?;
-        let cancellation = if matches!(request, ServiceRequest::Awg(_) | ServiceRequest::Vless(_)) {
+        let cancellation = if matches!(
+            request,
+            ServiceRequest::Awg(_) | ServiceRequest::Vless(_) | ServiceRequest::OpenFlux(_)
+        ) {
             cancelled
         } else {
             &STOP
@@ -530,6 +534,20 @@ fn serve_connection(channel: &mut Channel, driver: &wintun::Wintun, adapters: &A
                     Ok(())
                 })();
                 return result.and(engine.stop());
+            }
+            ServiceRequest::OpenFlux(config) => {
+                return crate::openflux::run(config, None, |ready| {
+                    if STOP.load(Ordering::Acquire)
+                        || client_session != unsafe { WTSGetActiveConsoleSessionId() }
+                        || channel.receive(0).map_err(|e| e.to_string())?.is_some()
+                    {
+                        return Ok(false);
+                    }
+                    if ready {
+                        channel.send(b"ok").map_err(|e| e.to_string())?;
+                    }
+                    Ok(true)
+                });
             }
             ServiceRequest::Awg(config) => {
                 return crate::awg::serve(config, |ready| {

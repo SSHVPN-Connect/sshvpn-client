@@ -90,6 +90,7 @@ def link(state, host):
 def install(args):
     import fcntl
     host = args.pop("host")
+    print("@step:2", flush=True)
     validate(args)
     os.umask(0o077)
     ROOT.mkdir(mode=0o700, exist_ok=True)
@@ -115,6 +116,7 @@ def install(args):
         for directory in (live, Path("/etc/letsencrypt/archive") / domain):
             if directory.is_dir():
                 mounts += ["--mount", f"type=bind,src={directory},dst={directory},readonly"]
+    print("@step:3", flush=True)
     if not shutil.which("docker"):
         if not shutil.which("apt-get"):
             raise ValueError("Install Docker first (automatic setup needs apt)")
@@ -122,6 +124,7 @@ def install(args):
         run("apt-get", "update")
         run("apt-get", "install", "-y", "docker.io")
         run("systemctl", "enable", "--now", "docker")
+    print("@step:4", flush=True)
     existing = run("docker", "ps", "-a", "--filter", f"name=^/{name}$", "--format", "{{.ID}}")
     if existing:
         label = run("docker", "inspect", "-f", '{{index .Config.Labels "ssh-tunnel.owner"}}', existing)
@@ -143,6 +146,7 @@ def install(args):
         # Keep the state even if the SSH response is lost. A retry reuses the UUID.
         run("docker", "run", "-d", "--name", name, "--restart", "unless-stopped",
             "--label", "ssh-tunnel.owner=" + state["token"], "-p", port + ":8443/tcp", *flags)
+    print("@step:5", flush=True)
     time.sleep(1)
     if run("docker", "inspect", "-f", "{{.State.Status}}", name) != "running":
         raise ValueError("Xray failed to start. Check docker logs " + name)

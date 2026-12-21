@@ -37,7 +37,7 @@ fn zapret_actions_have_distinct_icons_and_english_labels() {
     assert_eq!(tr("Подключить"), "Connect");
     assert_eq!(tr("Установить Zapret"), "Install Zapret");
     ENGLISH.set(false);
-    let action_icon = |label| icons::action_icon(label).name;
+    let action_icon = |label| icons::action_icon(label).map(|icon| icon.name);
     assert_ne!(action_icon("Отключить"), action_icon("Подождите…"));
     for label in ["Zapret", "Установить Zapret", "Отключить", "Подключить"]
     {
@@ -191,7 +191,9 @@ fn routing_info_click_pins_hint_without_changing_switch() {
         .shapes
         .iter()
         .find_map(|s| match &s.shape {
-            egui::Shape::Mesh(mesh) if mesh.calc_bounds().size() == vec2(20., 20.) => {
+            egui::Shape::Mesh(mesh)
+                if mesh.calc_bounds().size() == vec2(icons::ICON_SIZE, icons::ICON_SIZE) =>
+            {
                 Some(mesh.calc_bounds().center())
             }
             _ => None,
@@ -400,6 +402,7 @@ fn browsing_another_profile_keeps_the_last_quick_connection_target() {
         adapters: Default::default(),
         directory: Ok(temp.path().to_owned()),
         profiles: crate::Profiles {
+            servers: Vec::new(),
             issued_awg: Vec::new(),
             entries: vec![home.clone(), office.clone()],
             selected: Some(0),
@@ -502,8 +505,50 @@ fn renders_flag_and_infinity_as_images() {
     assert!(emoji_svg("👩‍💻").is_some());
 }
 
+fn frame_has_crown(ctx: &egui::Context, frame: &egui::FullOutput) -> bool {
+    let icon = egui::Id::new(("lucide", "crown"));
+    let texture = ctx.data(|data| data.get_temp::<egui::TextureHandle>(icon));
+    texture.is_some_and(|texture| {
+        frame
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == texture.id()))
+    })
+}
+
 #[test]
-fn crown_matches_server_management() {
+fn crown_follows_saved_owner_across_protocols() {
+    let ctx = egui::Context::default();
+    let mut d = layout_fixture(&ctx);
+    let has_crown = |d: &mut Desktop| {
+        let frame = ctx.run(Default::default(), |ctx| d.paint(ctx));
+        frame_has_crown(&ctx, &frame)
+    };
+    let mut login = d.client.draft.clone();
+    login.connection.user = "root".into();
+    login.authentication = Authentication::Key;
+    for mode in [Mode::Awg, Mode::Vless] {
+        let mut device = d.client.draft.clone();
+        device.mode = mode;
+        device.managed_host = Some(login.connection.server.clone());
+        device.connection.server = "vpn.example.org:443".into();
+        login.methods.push(device);
+    }
+    d.client.profiles.entries[0] = login;
+    for mode in [Mode::SystemVpn, Mode::Awg, Mode::Vless] {
+        if mode != Mode::SystemVpn {
+            d.client.profiles.activate_method(0, 0);
+        }
+        d.client.draft = d.client.profiles.entries[0].clone();
+        assert!(d.client.draft.mode == mode);
+        assert!(has_crown(&mut d));
+    }
+    d.client.profiles.servers.clear();
+    assert!(!has_crown(&mut d));
+}
+
+#[test]
+fn server_management_requires_direct_root_login() {
     let mut p = crate::SavedProfile::default();
     p.connection.user = "root".into();
     for mode in [Mode::SystemVpn, Mode::Socks5] {
@@ -547,6 +592,7 @@ fn invited_profiles_hide_users_and_credentials_but_keep_routing() {
         adapters: Default::default(),
         directory: Ok(std::path::PathBuf::new()),
         profiles: crate::Profiles {
+            servers: Vec::new(),
             issued_awg: Vec::new(),
             entries: vec![profile.clone()],
             selected: Some(0),
@@ -624,6 +670,7 @@ fn double_click_connects_selected_subscription_node() {
         adapters: Default::default(),
         directory: Ok(temp.path().to_owned()),
         profiles: crate::Profiles {
+            servers: Vec::new(),
             issued_awg: Vec::new(),
             entries: vec![profile.clone()],
             selected: Some(0),
@@ -680,6 +727,41 @@ fn double_click_connects_selected_subscription_node() {
 }
 
 #[test]
+fn footer_keeps_primary_on_the_right_and_wraps_without_overflow() {
+    let ctx = egui::Context::default();
+    for width in [190., 410.] {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 180.))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ctx, |ui| {
+                        let bounds = ui.available_rect_before_wrap();
+                        let (primary, cancel) = right_actions(ui, |ui| {
+                            let primary = pill(ui, "Сохранить", 112., true).rect;
+                            let cancel = pill(ui, "Отмена", 90., false).rect;
+                            (primary, cancel)
+                        })
+                        .inner;
+                        assert!((primary.right() - bounds.right()).abs() <= 1.);
+                        assert!(cancel.left() >= bounds.left() - 1.);
+                        if width < 210. {
+                            assert!(cancel.top() >= primary.bottom());
+                            assert!((cancel.right() - primary.right()).abs() <= 1.);
+                        } else {
+                            assert!((primary.left() - cancel.right() - 8.).abs() <= 1.);
+                            assert!((primary.center().y - cancel.center().y).abs() <= 1.);
+                        }
+                    });
+            },
+        );
+    }
+}
+
+#[test]
 fn profile_controls_align_in_both_themes() {
     let ctx = egui::Context::default();
     let mut desktop = layout_fixture(&ctx);
@@ -692,7 +774,7 @@ fn profile_controls_align_in_both_themes() {
             },
         );
         for width in [700., 1000.] {
-            let mut modal_top = None;
+            let mut password_top = 0.;
             for page in [
                 "SSH",
                 "AWG",
@@ -772,8 +854,8 @@ fn profile_controls_align_in_both_themes() {
                         |ctx| desktop.paint(ctx),
                     )
                 };
-                // Settle the modal's opening animation before comparing layouts.
-                for _ in 0..if wizard { 16 } else { 2 } {
+                // Measure the settled screen, after the outgoing layer has left.
+                for _ in 0..(SELECTION_SECONDS * 60.).ceil() as usize + 2 {
                     draw();
                 }
                 let frame = draw();
@@ -792,13 +874,31 @@ fn profile_controls_align_in_both_themes() {
                 };
                 if wizard {
                     let y = center("Новый профиль");
-                    assert!((y - *modal_top.get_or_insert(y)).abs() <= 1., "{page}: {y}");
+                    assert!(y >= 20. && center("Отмена") < 650., "{page}: {y}");
+                    if page == "password" {
+                        password_top = y;
+                        assert!(
+                            (center("Протокол") - center("SSH")).abs() <= 1.,
+                            "protocol {} SSH {}",
+                            center("Протокол"),
+                            center("SSH")
+                        );
+                    }
+                    if page == "key" {
+                        assert!(y < password_top, "the key picker needs additional room");
+                    }
+                    if page == "subscription" {
+                        assert!(y > password_top, "the short link form should shrink");
+                    }
                     if page == "import" {
                         assert!((center("Конфигурация AWG") - center("Открыть .conf")).abs() <= 1.);
                     }
                     if page == "xray" {
                         assert!((center("Настроить VLESS") - center("Отмена")).abs() <= 1.);
-                        assert!(center("Транспорт VLESS") > center("Пароль SSH"));
+                        assert!(
+                            center("Транспорт VLESS · TCP + REALITY + Vision · TCP 443")
+                                < center("Пароль SSH")
+                        );
                     }
                 } else if matches!(page, "apps" | "routes" | "CIDR") {
                     assert!((center("Сохранить") - center("Отмена")).abs() <= 1.);
@@ -817,7 +917,7 @@ fn profile_controls_align_in_both_themes() {
     LIGHT.set(false);
 }
 
-fn layout_fixture(ctx: &egui::Context) -> Desktop {
+pub(super) fn layout_fixture(ctx: &egui::Context) -> Desktop {
     let profile = crate::SavedProfile {
         name: "Домашний сервер".into(),
         connection: crate::tunnel::Profile {
@@ -830,6 +930,7 @@ fn layout_fixture(ctx: &egui::Context) -> Desktop {
         adapters: Default::default(),
         directory: Ok(std::path::PathBuf::new()),
         profiles: crate::Profiles {
+            servers: Vec::new(),
             issued_awg: Vec::new(),
             entries: vec![profile.clone()],
             selected: Some(0),
@@ -846,6 +947,114 @@ fn layout_fixture(ctx: &egui::Context) -> Desktop {
         keep_selection_on_insert: None,
     };
     Desktop::new(ctx, client).unwrap()
+}
+
+#[test]
+fn routing_tab_resizes_continuously_in_both_directions() {
+    for user in ["user", "root"] {
+        check_routing_transition(user);
+    }
+}
+
+fn check_routing_transition(user: &str) {
+    let ctx = egui::Context::default();
+    let mut d = layout_fixture(&ctx);
+    d.client.profiles.entries[0].connection.user = user.into();
+    d.client.draft = d.client.profiles.entries[0].clone();
+    d.animate_connection = true;
+    let mut draw = |time, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(1000., 660.),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ctx| d.paint(ctx),
+        )
+    };
+    draw(0., vec![]);
+    let mut frame = draw(0.1, vec![]);
+    for (start, label) in [(1., "Маршрутизация"), (2., "Подключение")] {
+        let pos = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text == label => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let click = |pressed| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ]
+        };
+        frame = draw(start - 0.01, click(true));
+        let mut heights = Vec::new();
+        let mut option_y = None;
+        for i in 0..21 {
+            let panel = frame
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r)
+                        if r.rect.width() > 400. && r.rect.top() > 95. && r.rect.contains(pos) =>
+                    {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            heights.push(panel.height());
+            if label == "Маршрутизация" {
+                assert!(
+                    frame.shapes.iter().any(|s| matches!(&s.shape,
+                        egui::Shape::Text(t) if t.galley.job.text == label
+                            && s.clip_rect.contains(pos)
+                            && (t.pos + t.galley.size() * 0.5).distance(pos) < 1.
+                    )),
+                    "Missing tab label at frame {i}"
+                );
+                for s in &frame.shapes {
+                    if let egui::Shape::Text(t) = &s.shape {
+                        // Ignore the outgoing connection summary farther down the card.
+                        if t.galley.job.text == "Весь IPv4-трафик" && t.pos.y < panel.top() + 160.
+                        {
+                            let y = option_y.get_or_insert(t.pos.y);
+                            assert!((*y - t.pos.y).abs() < 1., "Option jumped at frame {i}");
+                        }
+                    }
+                }
+            }
+            frame = draw(
+                start + i as f64 / 60.,
+                if i == 0 { click(false) } else { vec![] },
+            );
+        }
+        if label == "Маршрутизация" {
+            assert!(option_y.is_some());
+            assert!(!frame.shapes.iter().any(|s| matches!(&s.shape,
+                egui::Shape::Text(t) if t.galley.job.text == label && t.pos.y > pos.y + 20.
+            )));
+        }
+        let delta = heights.last().unwrap() - heights[0];
+        assert!(delta.abs() > 1., "{label}: {heights:?}");
+        for pair in heights.windows(2) {
+            let step = (pair[1] - pair[0]) / delta;
+            assert!((-0.001..=0.25).contains(&step), "{label}: {heights:?}");
+        }
+    }
 }
 
 #[test]
@@ -889,11 +1098,13 @@ fn dashboard_and_editor_paint_the_figma_assets() {
             matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == label))
     };
     assert!(!has_label(&desktop_frame, "Другие протоколы"));
+    assert!(!has_label(&desktop_frame, "Доступы"));
     for label in [
         "Домашний сервер",
         "SSH (VPN)",
         "SOCKS5",
-        "AWG",
+        "Профили",
+        "Управление сервером",
         "Другое",
         "Маршрутизация",
     ] {
@@ -905,38 +1116,21 @@ fn dashboard_and_editor_paint_the_figma_assets() {
         desktop.client.set_mode(mode).unwrap();
         assert_eq!(desktop.client.profiles.selected, Some(0));
         let frame = ctx.run(input(), |ctx| desktop.paint(ctx));
-        let sidebar_y = |label: &str| {
-            frame
-                .shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    egui::Shape::Text(t) if t.pos.x < 220.0 && t.galley.job.text == label => {
-                        Some(t.pos.y)
-                    }
-                    _ => None,
-                })
-                .unwrap()
-        };
-        let y = sidebar_y("Домашний сервер");
-        assert!(y > sidebar_y("SSH"));
-        assert!(y < sidebar_y("AWG"));
+        assert!(has_label(&frame, "Домашний сервер"));
+        assert!(!has_label(&frame, "AWG"));
+        assert!(!has_label(&frame, "VLESS"));
     }
     let mut awg = desktop.client.draft.clone();
     awg.mode = Mode::Awg;
     awg.name = "fr".into();
     desktop.client.profiles.entries.push(awg.clone());
-    for (label, ssh_visible, awg_visible) in [
-        ("AWG", true, true),
-        ("SSH", false, true),
-        ("SSH", true, true),
-        ("AWG", true, false),
-    ] {
+    for (label, expected) in [("fr", 1), ("Домашний сервер", 0), ("fr", 1)] {
         let frame = ctx.run(input(), |ctx| desktop.paint(ctx));
         let pos = frame
             .shapes
             .iter()
             .find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.pos.x < 220.0 && t.galley.job.text == label => {
+                egui::Shape::Text(t) if t.galley.job.text == label => {
                     Some(t.pos + t.galley.size() * 0.5)
                 }
                 _ => None,
@@ -957,16 +1151,10 @@ fn dashboard_and_editor_paint_the_figma_assets() {
             let _ = ctx.run(input(), |ctx| desktop.paint(ctx));
         }
         let frame = ctx.run(input(), |ctx| desktop.paint(ctx));
-        assert_eq!(has_label(&frame, "fr"), awg_visible);
-        let ssh_in_sidebar = frame.shapes.iter().any(|shape| {
-            matches!(&shape.shape,
-                egui::Shape::Text(t) if t.pos.x < 220.0 && t.galley.job.text == "Домашний сервер")
-        });
-        assert_eq!(ssh_in_sidebar, ssh_visible);
-        assert_eq!(desktop.client.profiles.selected, Some(0));
+        assert!(has_label(&frame, "fr") && has_label(&frame, "Домашний сервер"));
+        assert_eq!(desktop.client.profiles.selected, Some(expected));
+        assert!(desktop.client.tunnel.is_none());
     }
-    desktop.client.profiles.selected = Some(1);
-    desktop.client.draft = awg;
     for width in [700.0, 1000.0] {
         let frame = ctx.run(
             egui::RawInput {
@@ -989,13 +1177,14 @@ fn dashboard_and_editor_paint_the_figma_assets() {
     desktop.client.profiles.entries.pop();
     desktop.new_profile();
     let _ = ctx.run(input(), |ctx| desktop.paint(ctx));
-    for label in ["AWG", "Свой сервер", "Импорт конфигурации"] {
+    for label in ["Импорт конфигурации", "Свой сервер", "Импорт конфигурации"]
+    {
         let wizard = ctx.run(input(), |ctx| desktop.paint(ctx));
         if label == "Свой сервер" {
             assert!(has_label(&wizard, "Импорт конфигурации"));
             assert!(has_label(&wizard, "Конфигурация AWG"));
             desktop.new_profile_editor.as_mut().unwrap().password = "sample configuration".into();
-        } else if label == "Импорт конфигурации" {
+        } else if desktop.self_hosted {
             assert!(desktop.self_hosted);
             assert_eq!(
                 desktop
@@ -1084,12 +1273,16 @@ fn dashboard_and_editor_paint_the_figma_assets() {
     desktop.client.report(Ok(()), Some("Сохранено."));
     desktop.client.report(Err("Ошибка SSH.".into()), None);
     let _ = ctx.run(input(), |ctx| desktop.paint(ctx));
-    assert_eq!(desktop.toasts.len(), 2);
-    assert!(desktop.client.notices.is_empty());
+    assert_eq!(desktop.toasts.len(), 1);
+    assert_eq!(desktop.client.notices.len(), 1);
     for notice in &desktop.toasts {
         assert_eq!(
             notice.expires + TOAST_MOTION - notice.entered,
-            Duration::from_millis(1500)
+            if notice.error {
+                Duration::from_secs(6)
+            } else {
+                Duration::from_millis(1500)
+            }
         );
     }
     let toast = &desktop.toasts[0];
@@ -1167,8 +1360,9 @@ fn compact_notices_wait_for_a_visible_slot() {
             desktop.show_toasts(ctx, ctx.screen_rect());
         },
     );
-    assert_eq!(desktop.toasts.len(), 2);
-    assert_eq!(desktop.client.notices[0].0, "C");
+    assert_eq!(desktop.toasts.len(), 1);
+    assert_eq!(desktop.client.notices[0].0, "B");
+    assert_eq!(desktop.client.notices[1].0, "C");
 }
 
 #[test]
@@ -1204,7 +1398,7 @@ fn ordinary_profiles_hide_management_and_keep_distinct_suffixes() {
 }
 
 #[test]
-fn route_shortcut_fits_and_opens_on_small_screens() {
+fn routing_tab_and_summary_fit_small_screens() {
     let ctx = egui::Context::default();
     let mut desktop = layout_fixture(&ctx);
     let mut draw = |events| {
@@ -1219,16 +1413,17 @@ fn route_shortcut_fits_and_opens_on_small_screens() {
     };
     draw(vec![]);
     let frame = draw(vec![]);
+    assert!(frame.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text=="Весь IPv4-трафик" && t.pos.y <500.)));
     let pos = frame
         .shapes
         .iter()
         .find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.job.text == "Весь IPv4-трафик" => {
+            egui::Shape::Text(t) if t.galley.job.text == "Маршрутизация" => {
                 Some(t.pos + t.galley.size() * 0.5)
             }
             _ => None,
         })
-        .expect("routing shortcut");
+        .expect("routing tab");
     assert!(pos.y < 500., "{pos:?}");
     for pressed in [true, false] {
         draw(vec![
@@ -1306,22 +1501,29 @@ fn notices_do_not_shift_or_block_profile_controls() {
             }
         };
         let edit = position(&after, "Редактировать");
-        let body = position(&after, "Second notification for this profile");
-        assert!(
-            (edit.y - body.y).abs() <= 18. && (edit.x - body.x).abs() < 95.,
-            "test needs overlapping controls: {edit:?} {body:?}"
-        );
+        let body = position(&after, "First\nline two\nline three");
+        assert!(body.y < 60. && body.y + 40. < edit.y);
+        assert!(body.x < position(&after, "Не подключено").x);
         click(&mut d, edit);
         assert!(d.client.editing, "blocked edit button at {width}");
         d.client.editing = false;
         draw(&mut d, vec![]);
-        let close = pos2(
-            width - 31.,
-            position(&after, "First\nline two\nline three").y + 8.,
-        );
+        let close = after
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.rect.contains(body) && r.rect.height() <= 55. && r.rect.width() > 70. =>
+                {
+                    Some(r.rect.right_center() - vec2(15., 0.))
+                }
+                _ => None,
+            })
+            .expect("notice");
         click(&mut d, close);
         draw(&mut d, vec![]);
         assert_eq!(d.toasts.len(), 1);
+        assert_eq!(d.toasts[0].message, "Second notification for this profile");
         let pos = position(&after, "RU");
         click(&mut d, pos);
         assert!(d.appearance.english, "blocked language button at {width}");
@@ -1343,4 +1545,751 @@ fn field_edges_contrast_with_fill_in_both_themes() {
         assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 3.);
     }
     LIGHT.set(false);
+}
+
+#[test]
+fn sidebar_scroll_selects_a_hidden_profile_without_connecting() {
+    let ctx = egui::Context::default();
+    let mut desktop = layout_fixture(&ctx);
+    let temp = tempfile::tempdir().unwrap();
+    desktop.client.directory = Ok(temp.path().into());
+    for i in 1..12 {
+        let mut p = desktop.client.draft.clone();
+        p.name = format!("Profile {i}");
+        desktop.client.profiles.entries.push(p);
+    }
+    let mut draw = |events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+                events,
+                ..Default::default()
+            },
+            |ctx| desktop.paint(ctx),
+        )
+    };
+    let click = |pos, pressed| {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            },
+        ]
+    };
+    draw(vec![]);
+    draw(vec![
+        egui::Event::PointerMoved(pos2(80., 212.)),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0., -180.),
+            modifiers: Default::default(),
+        },
+    ]);
+    for _ in 0..30 {
+        draw(vec![]);
+    }
+    let frame = draw(vec![]);
+    let pos = frame
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == "Profile 4" => {
+                Some(t.pos + t.galley.size() * 0.5)
+            }
+            _ => None,
+        })
+        .expect("profile in sidebar");
+    for pressed in [true, false] {
+        draw(click(pos, pressed));
+    }
+    let frame = draw(vec![]);
+    assert!(frame.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.pos.x<184. && t.galley.job.text=="Profile 4")));
+    assert_eq!(desktop.client.profiles.selected, Some(4));
+    assert!(desktop.client.tunnel.is_none());
+}
+
+#[test]
+fn server_technology_clicks_use_selected_owner_without_connecting() {
+    for label in ["AWG", "VLESS", "OpenFlux"] {
+        let ctx = egui::Context::default();
+        let mut d = layout_fixture(&ctx);
+        let temp = tempfile::tempdir().unwrap();
+        d.client.directory = Ok(temp.path().into());
+        let mut other = d.client.draft.clone();
+        other.connection.user = "root".into();
+        other.connection.server = "other.example.org".into();
+        other.openflux_host = Some(other.connection.server.clone());
+        other.authentication = Authentication::Key;
+        d.client.profiles.entries.insert(0, other);
+        d.client.profiles.selected = Some(1);
+        d.client.draft.connection.user = "root".into();
+        d.client.draft.authentication = Authentication::Key;
+        d.client.profiles.entries[1] = d.client.draft.clone();
+        let mut draw = |events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| d.paint(ctx),
+            )
+        };
+        draw(vec![]);
+        let frame = draw(vec![]);
+        let pos = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.pos.x > 190. && t.galley.job.text == label => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect(label);
+        for pressed in [true, false] {
+            draw(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ]);
+        }
+        for _ in 0..(SELECTION_SECONDS * 60.).ceil() as usize + 2 {
+            draw(vec![]);
+        }
+        let frame = draw(vec![]);
+        if label == "OpenFlux" {
+            let has = |name: &str| {
+                frame.shapes.iter().any(
+                    |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text.contains(name)),
+                )
+            };
+            assert!(has("OpenFlux · home.example.com"));
+            assert!(!has("other.example.org"));
+            assert!(d.client.profiles.entries[1].openflux_host.is_none());
+        } else {
+            assert_eq!(d.hosted_access, 2);
+            assert_eq!(d.self_hosted, label == "AWG");
+            assert_eq!(d.vless_host.is_some(), label == "VLESS");
+            let editor = d.new_profile_editor.as_ref().unwrap();
+            assert!(editor.password.is_empty());
+            assert_eq!(editor.draft.name, d.client.draft.name);
+        }
+        assert!(d.client.tunnel.is_none() && d.awg_setup.is_none() && d.profile_setup.is_none());
+    }
+}
+
+#[test]
+fn managed_awg_uses_vault_for_all_methods_without_creating_ssh_profiles() {
+    let ctx = egui::Context::default();
+    let mut d = layout_fixture(&ctx);
+    let temp = tempfile::tempdir().unwrap();
+    d.client.directory = Ok(temp.path().into());
+    let mut owner = d.client.draft.clone();
+    owner.connection.user = "root".into();
+    owner.authentication = Authentication::Key;
+    let mut unrelated = owner.clone();
+    unrelated.connection.server = "other.example.org".into();
+    d.client.profiles.servers = vec![unrelated, owner];
+    let p = &mut d.client.draft;
+    p.mode = Mode::Awg;
+    p.name = "aezaAWG".into();
+    p.connection.server = "vpn.example.org:37681".into();
+    p.awg_peer = Some(crate::profiles::AwgPeer {
+        host: "home.example.com".into(),
+        container: "amnezia-awg2".into(),
+        public_key: "test".into(),
+    });
+    d.client.profiles.entries[0] = p.clone();
+    assert_eq!(openflux::profile_owner(&d.client.profiles, 0), Some(2));
+    let mut draw = |events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+                events,
+                ..Default::default()
+            },
+            |ctx| d.paint(ctx),
+        )
+    };
+    draw(vec![]);
+    let mut frame = draw(vec![]);
+    let has_label = |frame: &egui::FullOutput, label: &str| {
+        frame.shapes.iter().any(|shape|
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == label))
+    };
+    for (method, expected, after_cancel) in [
+        ("SSH", "Весь IPv4-трафик", None),
+        ("OpenFlux", "OpenFlux · home.example.com", None),
+        (
+            "VLESS",
+            "Настроить VLESS",
+            Some("OpenFlux · home.example.com"),
+        ),
+        ("AWG", "Сервер AWG", None),
+        ("VLESS", "Настроить VLESS", Some("Сервер AWG")),
+        ("VLESS", "Настроить VLESS", None),
+    ] {
+        let pos = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.pos.x > 190. && t.galley.job.text == method => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect(method);
+        for pressed in [true, false] {
+            draw(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ]);
+        }
+        for _ in 0..(SELECTION_SECONDS * 60.).ceil() as usize + 2 {
+            draw(vec![]);
+        }
+        frame = draw(vec![]);
+        assert!(has_label(&frame, expected), "{method}: {expected}");
+        assert!(frame_has_crown(&ctx, &frame), "Missing crown for {method}");
+        if let Some(previous) = after_cancel {
+            draw(vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }]);
+            for _ in 0..16 {
+                draw(vec![]);
+            }
+            frame = draw(vec![]);
+            assert!(has_label(&frame, previous));
+            assert!(!has_label(&frame, "Настроить VLESS"));
+        }
+    }
+    assert_eq!(d.hosted_access, 2);
+    assert_eq!(d.client.profiles.entries.len(), 1);
+    assert!(d.client.draft.mode == Mode::Awg);
+    assert!(d.client.tunnel.is_none() && d.profile_setup.is_none());
+    let editor = d.new_profile_editor.as_mut().unwrap();
+    let owner = editor.profiles.servers[1].clone();
+    let mut device = crate::SavedProfile {
+        mode: Mode::Vless,
+        name: "VLESS".into(),
+        ..Default::default()
+    };
+    device.connection.server = "other-endpoint.test:443".into();
+    editor.profiles.attach_method(owner, device, None);
+    editor.load_selection();
+    d.vless_host = None;
+    let _ = ctx.run(egui::RawInput::default(), |ctx| d.paint(ctx));
+    assert!(d.client.draft.mode == Mode::Vless);
+    assert_eq!(d.client.profiles.entries.len(), 1);
+    assert_eq!(d.client.draft.name, "aezaAWG");
+    assert_eq!(d.client.draft.methods.len(), 1);
+    assert!(d.client.draft.methods[0].mode == Mode::Awg);
+}
+
+#[test]
+fn transition_eases_to_rest_and_respects_disabled_motion() {
+    let ctx = egui::Context::default();
+    assert_eq!(enter_progress(&ctx, 0.), 0.);
+    let middle = enter_progress(&ctx, 0.1);
+    assert!(middle > 0.5 && middle < 1.);
+    assert_eq!(enter_progress(&ctx, ENTER_SECONDS), 1.);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("motion-enabled"), false));
+    assert_eq!(enter_progress(&ctx, 0.), 1.);
+}
+
+#[test]
+fn closing_modal_fades_and_blocks_the_page_until_finished() {
+    let ctx = egui::Context::default();
+    let id = egui::Id::new("closing-test");
+    let draw = |time, open| {
+        let output = ctx.run(
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ctx| {
+                if open {
+                    animated_modal(ctx, id).show(ctx, |ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(vec2(70., 30.), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 0., Color32::GREEN);
+                    });
+                }
+                finish_modals(ctx);
+            },
+        );
+        output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill.g() > 0 && r.fill.r() == 0 && r.fill.b() == 0 => {
+                Some((r.rect.top(), r.fill.a()))
+            }
+            _ => None,
+        })
+    };
+    draw(0., true);
+    draw(0.1, true);
+    let shown = draw(0.5, true).unwrap();
+    assert_eq!(draw(0.51, false), Some(shown));
+    let middle = draw(0.62, false).unwrap();
+    assert!(middle.0 > shown.0 && middle.1 < shown.1 && middle.1 > 0);
+    assert!(!ctx.memory(|m| m.allows_interaction(egui::LayerId::background())));
+    assert!(draw(0.8, false).is_none());
+    draw(0.82, false);
+    assert!(ctx.memory(|m| m.allows_interaction(egui::LayerId::background())));
+}
+
+#[test]
+fn management_shows_only_current_server_credentials_and_services() {
+    let ctx = egui::Context::default();
+    let mut desktop = layout_fixture(&ctx);
+    let mut other = desktop.client.draft.clone();
+    other.connection.server = "other.example.com".into();
+    other.connection.user = "root".into();
+    other.name = "Other login".into();
+    desktop.client.profiles.servers.push(other);
+    let draw = |d: &mut Desktop, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+                events,
+                ..Default::default()
+            },
+            |ctx| d.paint(ctx),
+        )
+    };
+    let rect_for = |frame: &egui::FullOutput, label: &str| {
+        frame.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == label => {
+                Some(Rect::from_min_size(t.pos, t.galley.size()))
+            }
+            _ => None,
+        })
+    };
+    let click = |d: &mut Desktop, label: &str| {
+        let frame = draw(d, vec![]);
+        let pos = rect_for(&frame, label).expect(label).center();
+        assert!(pos.x > 184. && pos.y < 520., "{label}: {pos:?}");
+        for pressed in [true, false] {
+            draw(
+                d,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        for _ in 0..45 {
+            draw(d, vec![]);
+        }
+        draw(d, vec![])
+    };
+    draw(&mut desktop, vec![]);
+    let frame = click(&mut desktop, "Управление сервером");
+    assert!(rect_for(&frame, "Other login").is_none());
+    for label in [
+        "Скрыть SSH",
+        "Показать SSH",
+        "Все доступы",
+        "Добавить доступ",
+        "Доступ по SSH",
+    ] {
+        assert!(rect_for(&frame, label).is_none());
+    }
+    for label in ["Учётные данные SSH", "Установленные службы"] {
+        assert!(rect_for(&frame, label).unwrap().bottom() < 520.);
+    }
+    assert_eq!(desktop.client.profiles.servers.len(), 1);
+}
+
+#[test]
+fn search_matches_name_or_host_without_changing_selection() {
+    let ctx = egui::Context::default();
+    let mut d = layout_fixture(&ctx);
+    for i in 1..7 {
+        let mut p = d.client.draft.clone();
+        p.name = format!("Москва {i}");
+        p.connection.server = format!("node{i}.example.com");
+        d.client.profiles.entries.push(p);
+    }
+    for (q, label) in [
+        ("москВА 6", "Москва 6"),
+        ("NODE4", "Москва 4"),
+        ("missing", "Профили не найдены"),
+    ] {
+        d.profile_search = q.into();
+        let out = ctx.run(Default::default(), |ctx| d.paint(ctx));
+        assert!(out
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text==label)));
+        assert_eq!(d.client.profiles.selected, Some(0));
+    }
+}
+
+#[test]
+fn copy_full_error_without_dismissing() {
+    let ctx = egui::Context::default();
+    let mut d = layout_fixture(&ctx);
+    d.animate_connection = false;
+    let message = "Test error ".repeat(60);
+    d.client.notices.push((message.clone(), true));
+    let mut draw = |events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000., 660.))),
+                events,
+                ..Default::default()
+            },
+            |ctx| d.paint(ctx),
+        )
+    };
+    draw(vec![]);
+    let out = draw(vec![]);
+    let y = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text.starts_with("Test error") => {
+                Some(t.pos.y + t.galley.size().y * 0.5)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let pos = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r)
+                if (r.rect.center().y - y).abs() < 1.
+                    && r.rect.width() > 270.
+                    && r.rect.height() < 55. =>
+            {
+                Some(r.rect.right_center() - vec2(45., 0.))
+            }
+            _ => None,
+        })
+        .expect("error notification");
+    draw(vec![egui::Event::PointerMoved(pos)]);
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    draw(vec![button(true)]);
+    let out = draw(vec![button(false)]);
+    assert!(out
+        .platform_output
+        .commands
+        .iter()
+        .any(|c| matches!(c,egui::OutputCommand::CopyText(s) if *s==message)));
+    assert_eq!(d.toasts.len(), 1);
+}
+
+#[test]
+fn background_install_merges_latest_profiles_and_keeps_selection() {
+    let ctx = egui::Context::default();
+    let mut d = layout_fixture(&ctx);
+    let temp = tempfile::tempdir().unwrap();
+    d.client.directory = Ok(temp.path().to_owned());
+    d.new_profile();
+    let mut new = d.client.draft.clone();
+    new.name = "Installed".into();
+    new.connection.server = "other.test".into();
+    let (tx, rx) = std::sync::mpsc::channel();
+    d.profile_setup = Some(thread::spawn(move || rx.recv().unwrap()));
+    d.setup_minimized = true;
+    d.tools.page = 0;
+    let frame = ctx.run(Default::default(), |ctx| d.paint(ctx));
+    assert!(frame
+        .shapes
+        .iter()
+        .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text.contains("1/5"))));
+    d.client.profiles.entries[0].name = "Edited while waiting".into();
+    tx.send(Ok(new)).unwrap();
+    while !d.profile_setup.as_ref().unwrap().is_finished() {
+        thread::yield_now();
+    }
+    let _ = ctx.run(Default::default(), |ctx| d.paint(ctx));
+    assert_eq!(d.client.profiles.selected, Some(0));
+    assert_eq!(d.client.profiles.entries[0].name, "Edited while waiting");
+    assert_eq!(d.client.profiles.entries.len(), 2);
+    assert!(!d.setup_minimized && d.new_profile_editor.is_none());
+}
+
+#[test]
+fn body_slide_tracks_selection_in_both_directions() {
+    for steps in 1..=3 {
+        let ctx = egui::Context::default();
+        let draw = |time, target, events| {
+            let mut content = Rect::NOTHING;
+            let mut end = 0.;
+            let out = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let next = selection_group(
+                            ui,
+                            "server-technology",
+                            target,
+                            &[
+                                (0, "SSH", 72.),
+                                (1, "AWG", 76.),
+                                (2, "VLESS", 88.),
+                                (3, "OpenFlux", 110.),
+                            ],
+                        )
+                        .unwrap_or(target);
+                        screen_strip(ui, "technology", next, true, |ui, _| {
+                            content = ui.allocate_exact_size(vec2(120., 40.), Sense::click()).0;
+                        });
+                        end = ui.cursor().top();
+                    });
+                },
+            );
+            let highlight = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill == hover_color() && r.rect.height() == 36. => {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            (content, highlight, end)
+        };
+        let (rest, ssh, bottom) = draw(0., 0, vec![]);
+        let (_, other, _) = draw(0.1, steps, vec![]);
+        for (time, from, to, index) in [(2., other, ssh, 0), (4., ssh, other, steps)] {
+            let pos = to.center();
+            let click = |pressed| {
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]
+            };
+            draw(time - 0.01, steps - index, click(true));
+            let (start, _, _) = draw(time, steps - index, click(false));
+            assert!((start.left() - rest.left()) * (to.left() - from.left()) > 0.);
+            for t in [0.1, 0.5, 0.75, 1.] {
+                let (body, marker, end) = draw(time + t * SELECTION_SECONDS, index, vec![]);
+                let a = (body.left() - start.left()) / (rest.left() - start.left());
+                let b = (marker.left() - from.left()) / (to.left() - from.left());
+                assert!((a - b).abs() < 0.002, "{a} vs {b}");
+                assert_eq!(end, bottom);
+                if t == 1. {
+                    assert_eq!(body, rest);
+                }
+            }
+        }
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("motion-enabled"), false));
+        assert_eq!(draw(6., 0, vec![]).0, rest);
+    }
+}
+
+#[test]
+fn outgoing_screen_moves_without_live_controls_or_overlapping_content() {
+    for region in [
+        "technology",
+        "profile-tab",
+        "profile",
+        "page",
+        "connection-mode",
+        "checker-mode",
+    ] {
+        let ctx = egui::Context::default();
+        let colors = [Color32::RED, Color32::GREEN, Color32::BLUE];
+        let render = |time, target: usize| {
+            let mut calls = 0;
+            let out = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        screen_body(ui, region, target, |ui| {
+                            calls += 1;
+                            let (rect, _) =
+                                ui.allocate_exact_size(ui.available_size(), Sense::click());
+                            ui.painter().rect_filled(rect, 0, colors[target]);
+                        });
+                    });
+                },
+            );
+            assert_eq!(calls, 1);
+            colors.map(|color| {
+                out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r)
+                        if r.fill == color && r.rect.intersect(s.clip_rect).is_positive() =>
+                    {
+                        Some(r.rect.intersect(s.clip_rect))
+                    }
+                    _ => None,
+                })
+            })
+        };
+        let initial = render(0., 0);
+        let full = initial[0].unwrap();
+        assert_eq!(render(1., 1), initial);
+        let mid = render(1.16, 1);
+        let (old, new) = (mid[0].unwrap(), mid[1].unwrap());
+        assert!(!old.intersects(new), "{region}");
+        if region == "profile" {
+            assert!(old.bottom() < new.top() && new.top() < full.bottom());
+        } else {
+            assert!(old.right() < new.left() && new.left() < full.right());
+        }
+        // Switching again continues from the composite rather than flashing the destination.
+        assert_eq!(render(1.17, 2), mid);
+        assert_eq!(render(1.8, 2), [None, None, Some(full)]);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("motion-enabled"), false));
+        assert_eq!(render(1.9, 0), initial);
+    }
+}
+
+#[test]
+fn distant_methods_pass_through_each_slot_and_clip_inside_panel() {
+    let ctx = egui::Context::default();
+    let panel = Rect::from_min_size(pos2(40., 80.), vec2(620., 180.));
+    let render = |time, target| {
+        let mut visible = vec![];
+        let frame = ctx.run(
+            egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mut area = ui.new_child(egui::UiBuilder::new().max_rect(panel));
+                    screen_strip(&mut area, "technology", target, true, |ui, preview| {
+                        if let Some(slot) = preview {
+                            assert!(ui.clip_rect().intersect(panel) == ui.clip_rect());
+                            visible.push(slot);
+                        }
+                        let (r, _) = ui.allocate_exact_size(panel.size(), Sense::hover());
+                        // Even a custom painter extending outside the layout must be clipped.
+                        ui.painter().with_clip_rect(ctx.screen_rect()).text(
+                            r.min,
+                            Align2::LEFT_TOP,
+                            ["SSH", "AWG", "VLESS", "OpenFlux"][preview.unwrap_or(target)],
+                            FontId::proportional(14.),
+                            text_color(),
+                        );
+                    });
+                });
+            },
+        );
+        if !visible.is_empty() {
+            for shape in frame
+                .shapes
+                .iter()
+                .filter(|s| matches!(s.shape, egui::Shape::Text(_)))
+            {
+                assert!(
+                    panel.contains_rect(shape.clip_rect),
+                    "{:?}",
+                    shape.clip_rect
+                );
+            }
+        }
+        visible
+    };
+    render(0., 0);
+    for (time, target, expected) in [(1., 3, vec![1, 2]), (3., 0, vec![2, 1])] {
+        let mut seen = vec![];
+        for step in 0..=(SELECTION_SECONDS * 60.).ceil() as usize {
+            for slot in render(time + step as f64 / 60., target) {
+                if !seen.contains(&slot) {
+                    seen.push(slot);
+                }
+            }
+        }
+        assert_eq!(seen, expected);
+    }
+}
+
+#[test]
+fn intermediate_slides_ignore_clicks_without_dimming() {
+    let ctx = egui::Context::default();
+    let pointer = pos2(230., 100.);
+    let mut clicked = false;
+    for (time, target, pressed) in [
+        (0., 0, None),
+        (1., 3, None),
+        (1.095, 3, None),
+        (1.096, 3, Some(true)),
+        (1.097, 3, Some(false)),
+    ] {
+        let mut events = vec![egui::Event::PointerMoved(pointer)];
+        if let Some(pressed) = pressed {
+            events.push(egui::Event::PointerButton {
+                pos: pointer,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+        }
+        let mut visible = false;
+        let _ = ctx.run(
+            egui::RawInput {
+                time: Some(time),
+                events,
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    screen_strip(ui, "technology", target, true, |ui, preview| {
+                        let (r, response) =
+                            ui.allocate_exact_size(vec2(680., 240.), Sense::click());
+                        if preview.is_some()
+                            && ui.clip_rect().contains(pointer)
+                            && r.contains(pointer)
+                        {
+                            visible = true;
+                            clicked |= response.clicked();
+                        }
+                    });
+                });
+            },
+        );
+        if pressed.is_some() {
+            assert!(visible);
+        }
+    }
+    assert!(!clicked);
 }

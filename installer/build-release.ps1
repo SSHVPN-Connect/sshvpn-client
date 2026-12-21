@@ -45,6 +45,9 @@ if ($DependencyDir -ne $release) {
     }
 }
 
+# OpenFlux is distributed as a separate, unmodified executable.
+& (Join-Path $PSScriptRoot 'openflux.ps1') -Destination $release
+
 # Official Xray-core release, pinned to the Apple Silicon client version.
 $archive = Join-Path $target 'Xray-windows-64-v26.11.9.zip'
 $digest = '1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d'

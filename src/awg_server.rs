@@ -130,7 +130,7 @@ impl Share {
         ctx: &egui::Context,
         message: &mut Option<Result<&'static str, String>>,
     ) -> bool {
-        let modal = egui::Modal::new(egui::Id::new("awg-share"))
+        let modal = crate::ui::animated_modal(ctx, egui::Id::new("awg-share"))
             .frame(dialog_frame())
             .show(ctx, |ui| {
                 if let Some(frames) = &self.qr {
@@ -186,27 +186,25 @@ impl Share {
                         );
                     });
                     let mut back = false;
-                    ui.horizontal(|ui| {
+                    crate::ui::right_actions(ui, |ui| {
                         back = compact_pill(ui, lang("Назад", "Back"), 92., false).clicked();
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if many {
-                                let label = if self.paused {
-                                    lang("Продолжить", "Resume")
-                                } else {
-                                    lang("Пауза", "Pause")
-                                };
-                                if compact_pill(ui, label, 114., false).clicked() {
-                                    self.paused = !self.paused;
-                                    self.next_frame = now + 2.5;
-                                }
-                                ui.monospace(format!("{} / {}", self.frame + 1, frames.len()));
+                        if many {
+                            let label = if self.paused {
+                                lang("Продолжить", "Resume")
                             } else {
-                                ui.colored_label(
-                                    muted(),
-                                    lang("Сканируйте в приложении", "Scan in the app"),
-                                );
+                                lang("Пауза", "Pause")
+                            };
+                            if compact_pill(ui, label, 114., false).clicked() {
+                                self.paused = !self.paused;
+                                self.next_frame = now + 2.5;
                             }
-                        });
+                            ui.monospace(format!("{} / {}", self.frame + 1, frames.len()));
+                        } else {
+                            ui.colored_label(
+                                muted(),
+                                lang("Сканируйте в приложении", "Scan in the app"),
+                            );
+                        }
                     });
                     if back {
                         self.qr = None;
@@ -258,7 +256,14 @@ impl Share {
                         )
                     },
                 );
-                ui.horizontal(|ui| {
+                ui.colored_label(
+                    muted(),
+                    lang(
+                        "Внутри приватный ключ. Передавайте только владельцу устройства.",
+                        "Includes a private key. Share only with the device owner.",
+                    ),
+                );
+                crate::ui::right_actions(ui, |ui| {
                     if compact_pill(ui, lang("QR-код", "QR code"), 94., self.qr.is_some()).clicked()
                     {
                         self.frame = 0;
@@ -312,13 +317,6 @@ impl Share {
                         }
                     }
                 });
-                ui.colored_label(
-                    muted(),
-                    lang(
-                        "Внутри приватный ключ. Передавайте только владельцу устройства.",
-                        "Includes a private key. Share only with the device owner.",
-                    ),
-                );
                 close
             });
         modal.inner || modal.should_close()
@@ -424,19 +422,27 @@ struct Reply {
 }
 
 fn request(owner: &SavedProfile, args: serde_json::Value) -> Result<Reply, String> {
+    tracked_request(owner, args, None)
+}
+
+fn tracked_request(
+    owner: &SavedProfile,
+    args: serde_json::Value,
+    progress: Option<crate::invites::SetupProgress>,
+) -> Result<Reply, String> {
     if !manages_server(owner) {
         return Err("AWG: требуется SSH-профиль root.".into());
     }
     let payload = STANDARD.encode(args.to_string());
     let command = format!("python3 -I -B - {payload}");
-    crate::invites::exchange(
+    crate::invites::exchange_tracked(
         &owner.connection,
         owner.authentication == Authentication::Password,
         Client::connection_secret(owner)?,
-        &command,
-        include_str!("../server/awg.py"),
+        (&command, include_str!("../server/awg.py")),
         if args["action"] == "setup" { 900 } else { 60 },
         false,
+        progress,
     )
 }
 
@@ -498,8 +504,15 @@ pub(super) struct Setup {
     reply: Reply,
 }
 
-pub(super) fn setup(owner: SavedProfile) -> Result<Setup, String> {
-    let reply = request(&owner, json!({"action":"setup","name":owner.name}))?;
+pub(super) fn setup(
+    owner: SavedProfile,
+    progress: crate::invites::SetupProgress,
+) -> Result<Setup, String> {
+    let reply = tracked_request(
+        &owner,
+        json!({"action":"setup","name":owner.name}),
+        Some(progress),
+    )?;
     let (reply, profile) = register(&owner, owner.name.clone(), reply)?;
     Ok(Setup {
         owner,
@@ -516,19 +529,7 @@ pub(super) fn save_pair(client: &mut Client, setup: Setup) -> Result<Manager, St
     } = setup;
     let host = owner.connection.server.clone();
     let mut updated = client.profiles.clone();
-    let existing = updated.entries.iter().any(|p| {
-        manages_server(p)
-            && p.connection == owner.connection
-            && p.authentication == owner.authentication
-            && Client::connection_secret(p).ok() == Client::connection_secret(&owner).ok()
-    });
-    if !existing {
-        updated.entries.push(owner);
-    }
-    updated.selected = client
-        .keep_selection_on_insert
-        .or(Some(updated.entries.len()));
-    updated.entries.push(profile);
+    updated.attach_method(owner, profile, client.keep_selection_on_insert);
     client.store(updated)?;
     client.load_selection();
     Ok(Manager {
@@ -573,13 +574,21 @@ fn local_peer<'a>(
     container: &str,
     key: &str,
 ) -> Option<(usize, &'a SavedProfile)> {
-    profiles.iter().enumerate().find(|(_, p)| {
-        p.awg_peer.as_ref().is_some_and(|peer| {
-            peer.host.eq_ignore_ascii_case(host)
-                && peer.container == container
-                && peer.public_key == key
+    profiles
+        .iter()
+        .enumerate()
+        .flat_map(|(i, p)| {
+            std::iter::once(p)
+                .chain(&p.methods)
+                .map(move |method| (i, method))
         })
-    })
+        .find(|(_, p)| {
+            p.awg_peer.as_ref().is_some_and(|peer| {
+                peer.host.eq_ignore_ascii_case(host)
+                    && peer.container == container
+                    && peer.public_key == key
+            })
+        })
 }
 
 fn rotation_path(directory: &std::path::Path, key: &str) -> std::path::PathBuf {
@@ -611,6 +620,7 @@ fn rotation_replay_preserves_profile_and_same_named_peer() {
     original.adapter_id = Some(42);
     original.ipv4_routing.cidrs = "192.0.2.0/24".into();
     let mut profiles = crate::Profiles {
+        servers: Vec::new(),
         issued_awg: Vec::new(),
         entries: vec![make("other"), original.clone()],
         selected: Some(1),
@@ -667,7 +677,17 @@ impl Rotation {
             return Ok(());
         }
         if let Some(index) = find(&profiles.entries, &self.previous) {
-            let existing = &mut profiles.entries[index];
+            let base = &mut profiles.entries[index];
+            let existing = if base.awg_peer.as_ref().is_some_and(|p| {
+                p.public_key == self.previous
+                    && p.container == peer.container
+                    && p.host.eq_ignore_ascii_case(&peer.host)
+            }) {
+                base
+            } else {
+                let slot = find(&base.methods, &self.previous).ok_or("AWG: peer missing")?;
+                &mut base.methods[slot]
+            };
             existing.awg_peer = self.profile.awg_peer;
             existing.encrypted_secret = self.profile.encrypted_secret;
             existing.connection = self.profile.connection;
@@ -749,6 +769,7 @@ fn save_results(
     if !client.editing && !completed.is_empty() {
         if let Some(i) = client.profiles.selected {
             let saved = &client.profiles.entries[i];
+            client.draft.methods.clone_from(&saved.methods);
             if saved.awg_peer.is_some() {
                 client.draft.awg_peer.clone_from(&saved.awg_peer);
                 client
@@ -840,26 +861,44 @@ impl Manager {
     }
 
     pub(super) fn share_profile(&mut self, ui: &mut Ui, profile: &SavedProfile) {
-        if compact_pill(ui, "Поделиться", 152., false)
-            .on_hover_text(lang(
-                "Включает приватный ключ устройства",
-                "Includes the private key",
-            ))
-            .clicked()
-        {
-            match Client::connection_secret(profile) {
-                Ok(config) => self.share = Some(Share::new(&profile.name, config)),
-                Err(error) => self.message = Some(Err(error)),
+        crate::ui::right_actions(ui, |ui| {
+            if compact_pill(ui, "Поделиться", 152., false)
+                .on_hover_text(lang(
+                    "Включает приватный ключ устройства",
+                    "Includes the private key",
+                ))
+                .clicked()
+            {
+                match Client::connection_secret(profile) {
+                    Ok(config) => self.share = Some(Share::new(&profile.name, config)),
+                    Err(error) => self.message = Some(Err(error)),
+                }
+            }
+        });
+        self.share_dialog(ui);
+    }
+
+    pub(super) fn preview_users(&self, ui: &mut Ui, host: &str) {
+        ui.label(RichText::new("AmneziaWG").size(16.).strong());
+        if let Some(reply) = self.reply.as_ref().filter(|_| self.host == host) {
+            for peer in reply.peers.iter().take(12) {
+                user_table_row(ui, false, |ui| {
+                    ui.strong(&peer.name);
+                    ui.colored_label(muted(), &peer.ip);
+                });
             }
         }
-        self.share_dialog(ui);
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, client: &Client, owner: &SavedProfile, users: bool) {
         if self.job.is_some() {
             ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(format!("AmneziaWG · {}", self.host));
+                status_light(
+                    ui,
+                    Signal::Pending,
+                    lang("Запрос к серверу…", "Contacting server…"),
+                );
+                ui.colored_label(muted(), &self.host);
             });
             return;
         }
@@ -936,15 +975,16 @@ impl Manager {
         });
         if let Some(reply) = &self.reply {
             if empty {
-                ui.label(
-                    RichText::new(lang(
-                        "На сервере нет контейнера AmneziaWG.",
-                        "No AmneziaWG container on this server.",
-                    ))
-                    .color(muted()),
+                status_light(
+                    ui,
+                    Signal::Offline,
+                    lang("AmneziaWG не установлен", "AmneziaWG not installed"),
                 );
             } else {
                 ui.horizontal_wrapped(|ui| {
+                    status_light(ui, Signal::Online, lang("Настроен", "Configured")).on_hover_text(
+                        lang("По данным последней проверки", "Based on the last check"),
+                    );
                     if reply.containers.len() > 1 {
                         let choices: Vec<_> = reply
                             .containers
@@ -1052,7 +1092,7 @@ impl Manager {
         }
         self.share_dialog(ui);
         if let Some(dialog) = &mut self.dialog {
-            let response = egui::Modal::new(egui::Id::new("awg-peer-dialog")).frame(dialog_frame()).show(ui.ctx(), |ui| {
+            let response = crate::ui::animated_modal(ui.ctx(), egui::Id::new("awg-peer-dialog")).frame(dialog_frame()).show(ui.ctx(), |ui| {
                 ui.set_width(374.);
                 ui.spacing_mut().item_spacing.y = 12.;
                 let (title, confirm, operation) = match dialog.action {
@@ -1076,7 +1116,7 @@ impl Manager {
                             "The old key will stop working. The name and IP stay the same. Use Share to export the new configuration.")
                     } else { lang("Устройство потеряет доступ к серверу.","The device will lose access to the server.") });
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                crate::ui::right_actions(ui, |ui| {
                     let enabled = !editing || (!dialog.name.trim().is_empty() && dialog.name.trim().chars().count() <= 64);
                     let clicked = ui.add_enabled_ui(enabled, |ui| {
                         if dialog.action == Action::Revoke {danger_pill(ui,confirm)}

@@ -1,0 +1,5 @@
+OpenFlux v0.17.1 (Windows amd64), distributed unmodified.
+Copyright (C) 2026 OpenFlux Contributors. GPL-3.0-or-later.
+Source and build scripts: https://github.com/p1neappleXpress/OpenFlux/tree/v0.17.1
+Source archive: https://github.com/p1neappleXpress/OpenFlux/archive/refs/tags/v0.17.1.tar.gz
+See OPENFLUX-LICENSE.txt, OPENFLUX-COPYRIGHT.txt and OPENFLUX-NOTICE.txt.

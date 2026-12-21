@@ -270,7 +270,7 @@ impl Picker {
         ui.add_space(12.0);
         let mut apply = false;
         let mut back = false;
-        ui.horizontal(|ui| {
+        crate::ui::right_actions(ui, |ui| {
             apply = crate::ui::pill(ui, "Применить", 126.0, true).clicked();
             back = crate::ui::pill(ui, "Назад", 90.0, false).clicked();
         });

@@ -344,7 +344,11 @@ impl Tools {
             r,
             9,
             mix(
-                if self.page > 0 { row() } else { rail() },
+                if matches!(self.page, 1 | 2) {
+                    row()
+                } else {
+                    rail()
+                },
                 hover_color(),
                 hover,
             ),
@@ -631,7 +635,7 @@ impl Tools {
                     if ui.add_enabled_ui(!busy, |ui| tunnel_switch(ui, self.running)).inner.clicked() {
                         action = Some(if self.running { "Stop" } else { "Start" });
                     }
-                    ui.colored_label(if self.running { mint() } else { muted() },
+                    status_light(ui,if self.running {Signal::Online}else{Signal::Offline},
                         if self.running { lang("Включён", "On") } else { lang("Выключен", "Off") });
                 });
             }
@@ -643,14 +647,24 @@ impl Tools {
                 ui.strong(lang("Стратегия", "Strategy"));
                 self.setup.index = self.setup.index.min(self.setup.names.len() - 1);
                 let prev = self.setup.index;
-                ui.add_enabled_ui(!busy, |ui| list_picker(ui,"zapret-strategies",&self.setup.names,&mut self.setup.index));
+                ui.add_enabled_ui(!busy, |ui| {
+                    list_picker(
+                        ui,
+                        "zapret-strategies",
+                        &self.setup.names,
+                        &mut self.setup.index,
+                    )
+                });
                 if prev != self.setup.index && !busy {
                     action = Some("Apply");
                 }
                 ui.add_enabled_ui(!busy, |ui| {
                     ui.spacing_mut().interact_size.y = 38.;
                     for (value, label) in [
-                        (&mut self.setup.auto, lang("Запускать вместе с Windows", "Start with Windows")),
+                        (
+                            &mut self.setup.auto,
+                            lang("Запускать вместе с Windows", "Start with Windows"),
+                        ),
                         (&mut self.setup.game, lang("Игровой режим", "Game mode")),
                     ] {
                         ui.horizontal(|ui| {
@@ -665,44 +679,75 @@ impl Tools {
                     }
                 });
             } else {
-                ui.label(RichText::new(lang("Zapret не установлен", "Zapret is not installed")).size(17.).strong());
-                ui.label(RichText::new(lang(
-                    "Установите компонент Flowseal, чтобы выбрать стратегию и проверить доступ к Discord и YouTube.",
-                    "Install the Flowseal component to select a strategy and test access to Discord and YouTube."
-                )).color(muted()));
+                ui.label(
+                    RichText::new(lang("Zapret не установлен", "Zapret is not installed"))
+                        .size(17.)
+                        .strong(),
+                );
                 ui.add_space(2.);
-                if ui.add_enabled_ui(!busy, |ui| compact_pill(ui, "Установить Zapret", 178., true)).inner.clicked() {
-                    action = Some("Fetch");
-                }
+                crate::ui::right_actions(ui, |ui| {
+                    if ui
+                        .add_enabled_ui(!busy, |ui| {
+                            compact_pill(ui, "Установить Zapret", 178., true)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        action = Some("Fetch");
+                    }
+                });
             }
             ui.add_space(4.);
             divider(ui);
             ui.add_space(4.);
             ui.spacing_mut().interact_size.y = 36.;
             ui.horizontal(|ui| {
-                let version = if installed { format!("Flowseal {}", self.setup.version) } else { "Flowseal".into() };
+                let version = if installed {
+                    format!("Flowseal {}", self.setup.version)
+                } else {
+                    "Flowseal".into()
+                };
                 ui.label(RichText::new(version).color(muted()).size(13.));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let check = ui.add_enabled_ui(!busy, |ui| {
-                        if wide {
-                            compact_pill(ui, "Проверить обновления Zapret", 246., false)
-                        } else {
-                            let (rect, response) = toolbar_button(ui, "Проверить обновления Zapret");
-                            paint_action_icon(ui, rect.center(), "Проверить обновления", text_color());
-                            response
-                        }
-                    }).inner;
-                    if check.clicked() { action = Some("Check"); }
+                    let check = ui
+                        .add_enabled_ui(!busy, |ui| {
+                            if wide {
+                                compact_pill(ui, "Проверить обновления Zapret", 246., false)
+                            } else {
+                                let (rect, response) =
+                                    toolbar_button(ui, "Проверить обновления Zapret");
+                                paint_action_icon(
+                                    ui,
+                                    rect.center(),
+                                    "Проверить обновления",
+                                    text_color(),
+                                );
+                                response
+                            }
+                        })
+                        .inner;
+                    if check.clicked() {
+                        action = Some("Check");
+                    }
                 });
             });
             if installed && !self.latest.is_empty() && self.latest != self.setup.version {
-                    ui.horizontal_wrapped(|ui| {
-                        let label=format!("{} {}",lang("Обновить до","Update to"),self.latest);
-                        if ui.add_enabled_ui(!busy && !self.running, |ui| compact_pill(ui,&label,180.,true)).inner
-                            .on_disabled_hover_text(lang("Отключите Zapret для обновления", "Turn off Zapret to update")).clicked() {
-                            action = Some("Fetch");
-                        }
-                    });
+                crate::ui::right_actions(ui, |ui| {
+                    let label = format!("{} {}", lang("Обновить до", "Update to"), self.latest);
+                    if ui
+                        .add_enabled_ui(!busy && !self.running, |ui| {
+                            compact_pill(ui, &label, 180., true)
+                        })
+                        .inner
+                        .on_disabled_hover_text(lang(
+                            "Отключите Zapret для обновления",
+                            "Turn off Zapret to update",
+                        ))
+                        .clicked()
+                    {
+                        action = Some("Fetch");
+                    }
+                });
             }
         });
 
@@ -756,7 +801,7 @@ impl Tools {
                     });
                 });
                 ui.spacing_mut().interact_size.y = previous_height;
-                ui.label(RichText::new(lang("Во время HTTPS-проверки стратегии сменяются по очереди. Затем вернётся выбранная стратегия.","The HTTPS test cycles through strategies, then restores your selection.")).color(muted()).size(13.));
+                ui.label(RichText::new(lang("После проверки вернётся текущая стратегия.","Your current strategy will be restored after the test.")).color(muted()).size(13.));
                 let winner=if self.finished{best(&self.scores)}else{None};
                 if self.finished{
                     ui.add_space(10.);
@@ -779,7 +824,7 @@ impl Tools {
                             {ui.label(RichText::new(lang("Учитываем адреса, которые не отвечали в обеих контрольных проверках.","Only endpoints that failed both controls count as gains.")).size(12.).color(muted()));}
                             if let Some(i)=self.setup.names.iter().position(|v|v==&top.name){
                                 if self.setup.index==i{ui.label(lang("Уже выбрана","Already selected"));}
-                                else if ui.add_enabled_ui(!busy,|ui|form_action(ui,lang("Применить лучшую","Apply best"),184.,true)).inner.clicked(){
+                                else if right_actions(ui, |ui|ui.add_enabled_ui(!busy,|ui|form_action(ui,lang("Применить лучшую","Apply best"),184.,true)).inner.clicked()).inner{
                                     self.setup.index=i;action=Some("Apply");
                                 }
                             }
@@ -815,7 +860,7 @@ impl Tools {
                         "Stop Zapret and remove its service, strategies, settings and results? The installer archive will be kept."
                     ));
                 }
-                ui.horizontal_wrapped(|ui| {
+                crate::ui::right_actions(ui, |ui| {
                     let label = if self.confirm_remove {
                         lang("Подтвердить удаление", "Confirm removal")
                     } else {
@@ -837,19 +882,14 @@ impl Tools {
     fn checker(&mut self, ui: &mut Ui, client: &Client) {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.;
-            ui.label(RichText::new("RKN Block Checker").size(21.).strong());
-            ui.label(
-                RichText::new("MayersScott · 0.6.0")
-                    .size(13.)
-                    .color(muted()),
-            );
+            ui.label(RichText::new("RKN Block Checker").size(21.).strong())
+                .on_hover_text("MayersScott · 0.6.0");
         });
         ui.add_space(8.);
         let busy = self.worker.is_some();
         let admins = client
             .profiles
-            .entries
-            .iter()
+            .all()
             .filter(|p| manages_server(p))
             .collect::<Vec<_>>();
         let mut start = false;
@@ -857,14 +897,26 @@ impl Tools {
             if let Some(m)=selection_group(ui,"tools-mode",self.mode,&[(0,lang("Моя сеть","Network"),120.),(1,lang("Сайты","Sites"),100.),(2,lang("Сервер","Server"),115.)]){
                 self.mode=m;self.result=None;
             }
+            crate::ui::screen_strip(ui,"checker-mode",self.mode,true,|ui,preview|{
+            if preview.is_some(){
+                ui.add_space(8.);
+                surface(rail(),14,16).show(ui,|ui|{
+                    ui.set_min_width(ui.available_width());
+                    ui.label(lang("Домены или URL без параметров, по одному на строку","Domains or URLs without queries, one per line"));
+                    let mut sites=self.sites.as_str();
+                    text_input(ui,egui::TextEdit::multiline(&mut sites).interactive(false).desired_rows(4).hint_text("youtube.com\ndiscord.com"));
+                    crate::ui::right_actions(ui,|ui|{compact_pill(ui,lang("Проверить сайты","Check sites"),215.,true);});
+                });
+                return;
+            }
             ui.add_space(8.);
             surface(rail(),14,16).show(ui,|ui|{
                 ui.set_min_width(ui.available_width());
                 let mut valid=true;
                 match self.mode{
                     0=>{
-                        ui.strong(lang("Есть ли ограничения в моей сети?","Are there restrictions on this network?"));
-                        ui.label(lang("Проверка контрольных сайтов через текущее подключение. Активные VPN и Zapret влияют на результат.","Tests reference sites on the current connection. VPN and Zapret may affect results."));
+                        ui.strong(lang("Проверка доступности сайтов","Website availability"));
+                        ui.label(lang("VPN и Zapret могут повлиять на результат.","VPN and Zapret may affect results."));
                     },
                     1=>{
                         ui.label(lang("Домены или URL без параметров, по одному на строку","Domains or URLs without queries, one per line"));
@@ -929,7 +981,10 @@ impl Tools {
                     _ if self.remote&&!self.manual=>lang("Проверить по SSH","Check over SSH"),
                     _=>lang("Проверить доступность","Check availability")
                 };
-                start=ui.add_enabled_ui(valid,|ui|compact_pill(ui,label,215.,true)).inner.clicked();
+                crate::ui::right_actions(ui, |ui| {
+                    start=ui.add_enabled_ui(valid,|ui|compact_pill(ui,label,215.,true)).inner.clicked();
+                });
+            });
             });
         });
         if start {
@@ -1245,9 +1300,21 @@ mod tests {
         ] {
             tools.page = page;
             tools.mode = mode;
-            let frame = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| tools.paint(ui, &client));
-            });
+            let mut draw = |time| {
+                ctx.run(
+                    egui::RawInput {
+                        time: Some(time),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| tools.paint(ui, &client));
+                    },
+                )
+            };
+            // The new tab starts outside the clip rect on the first frame.
+            let start = f64::from(page) * 10. + mode as f64;
+            draw(start);
+            let frame = draw(start + crate::ui::SELECTION_SECONDS + 0.01);
             assert!(
                 frame
                     .shapes

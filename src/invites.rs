@@ -334,6 +334,59 @@ fn request<T: DeserializeOwned>(
     )
 }
 
+#[derive(Clone)]
+pub(crate) struct SetupProgress {
+    stage: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    pub started: std::time::Instant,
+}
+
+impl Default for SetupProgress {
+    fn default() -> Self {
+        Self {
+            stage: std::sync::Arc::new(1.into()),
+            started: std::time::Instant::now(),
+        }
+    }
+}
+
+impl SetupProgress {
+    pub fn stage(&self) -> u8 {
+        self.stage.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn read(&self, stream: impl Read) -> std::io::Result<Vec<u8>> {
+        use std::io::BufRead;
+        let mut reader = std::io::BufReader::new(stream);
+        let mut data = Vec::new();
+        loop {
+            let from = data.len();
+            if reader.read_until(b'\n', &mut data)? == 0 {
+                break;
+            }
+            match &data[from..] {
+                [b'@', b's', b't', b'e', b'p', b':', n @ b'2'..=b'5', b'\n'] => {
+                    self.stage
+                        .fetch_max(n - b'0', std::sync::atomic::Ordering::Relaxed);
+                    data.truncate(from);
+                }
+                _ => break,
+            }
+        }
+        reader.read_to_end(&mut data)?;
+        Ok(data)
+    }
+}
+
+#[test]
+fn setup_progress_keeps_the_final_response() {
+    let progress = SetupProgress::default();
+    let data = progress
+        .read(&b"@step:2\n@step:4\n@step:3\n{\"ok\":true}\n"[..])
+        .unwrap();
+    assert_eq!(progress.stage(), 4);
+    assert_eq!(data, b"{\"ok\":true}\n");
+}
+
 pub(crate) fn exchange<T: DeserializeOwned>(
     profile: &Profile,
     password_auth: bool,
@@ -342,6 +395,26 @@ pub(crate) fn exchange<T: DeserializeOwned>(
     input: &str,
     timeout: u64,
     strict_host: bool,
+) -> Result<T, String> {
+    exchange_tracked(
+        profile,
+        password_auth,
+        secret,
+        (remote, input),
+        timeout,
+        strict_host,
+        None,
+    )
+}
+
+pub(crate) fn exchange_tracked<T: DeserializeOwned>(
+    profile: &Profile,
+    password_auth: bool,
+    secret: String,
+    (remote, input): (&str, &str),
+    timeout: u64,
+    strict_host: bool,
+    progress: Option<SetupProgress>,
 ) -> Result<T, String> {
     profile.validate()?;
     let (mut command, mut diagnostics) =
@@ -359,6 +432,9 @@ pub(crate) fn exchange<T: DeserializeOwned>(
     let mut child = job.spawn(&mut command).map_err(|error| error.to_string())?;
     let mut stdout = child.stdout.take().expect("piped SSH output");
     let reader = std::thread::spawn(move || {
+        if let Some(progress) = progress {
+            return progress.read(stdout);
+        }
         let mut data = Vec::new();
         stdout.read_to_end(&mut data)?;
         Ok::<_, std::io::Error>(data)
@@ -628,7 +704,7 @@ fn setup_installer(update: bool) -> (String, String) {
         (VPN_MISSING, INVITATIONS_MISSING)
     };
     let installer = format!(
-        "set -eu\nif {vpn}; then\n(\n{VPN_INSTALLER}\n)\nfi\nif {invitations}; then\n(\n{INVITATION_INSTALLER}\n)\nfi\n"
+        "set -eu\necho @step:3 >&3\nif {vpn}; then\n(\n{VPN_INSTALLER}\n)\nfi\necho @step:4 >&3\nif {invitations}; then\n(\n{INVITATION_INSTALLER}\n)\nfi\n"
     )
     .replace("\r\n", "\n");
     let size = installer.len();
@@ -643,6 +719,7 @@ fn setup_installer(update: bool) -> (String, String) {
 umask 077
 script=$(mktemp /tmp/ssh-tunnel-install.XXXXXX)
 trap 'rm -f "$script"' EXIT
+echo @step:2
 timeout 30 head -c {size} > "$script"
 if [ "$(wc -c < "$script")" -ne {size} ]; then
     echo 'Server installer transfer was interrupted.' >&2
@@ -650,9 +727,10 @@ if [ "$(wc -c < "$script")" -ne {size} ]; then
 fi
 (
     flock -w 120 9
-    sh "$script" </dev/null >&2
+    sh "$script" </dev/null 3>&1 >&2
 ) 9>/run/ssh-tunnel-vpn-install.lock
 rm -f "$script"
+echo @step:5
 {reply}"#
     );
     (command, installer)
@@ -662,32 +740,41 @@ fn configure_server<T: DeserializeOwned>(
     profile: &SavedProfile,
     secret: String,
     update: bool,
+    progress: SetupProgress,
 ) -> Result<T, String> {
     if profile.connection.user != "root" {
         return Err("Для настройки сервера требуется SSH-доступ от root.".into());
     }
     let (command, installer) = setup_installer(update);
-    exchange(
+    exchange_tracked(
         &profile.connection,
         profile.authentication == Authentication::Password,
         secret,
-        &command,
-        &installer,
+        (&command, &installer),
         600,
         update,
+        Some(progress),
     )
 }
 
-pub fn setup_server(profile: &SavedProfile, secret: String) -> Result<(), String> {
-    if configure_server::<bool>(profile, secret, false)? {
+pub fn setup_server(
+    profile: &SavedProfile,
+    secret: String,
+    progress: SetupProgress,
+) -> Result<(), String> {
+    if configure_server::<bool>(profile, secret, false, progress)? {
         Ok(())
     } else {
         Err("Сервер не подтвердил настройку.".into())
     }
 }
 
-pub fn update_and_list(profile: &SavedProfile, secret: String) -> Result<Vec<AccessEntry>, String> {
-    configure_server(profile, secret, true)
+pub fn update_and_list(
+    profile: &SavedProfile,
+    secret: String,
+    progress: SetupProgress,
+) -> Result<Vec<AccessEntry>, String> {
+    configure_server(profile, secret, true, progress)
 }
 
 #[cfg(test)]

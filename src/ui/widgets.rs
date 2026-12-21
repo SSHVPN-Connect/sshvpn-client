@@ -1,4 +1,358 @@
 use super::*;
+
+pub(super) const ENTER_SECONDS: f64 = 0.28;
+const EXIT_SECONDS: f64 = 0.22;
+
+pub(super) fn motion_enabled(ctx: &egui::Context) -> bool {
+    ctx.data(|d| {
+        d.get_temp::<bool>(egui::Id::new("motion-enabled"))
+            .unwrap_or(true)
+    })
+}
+
+#[derive(Clone)]
+struct ModalFrame {
+    layer: egui::LayerId,
+    shapes: Vec<egui::epaint::ClippedShape>,
+    closing_at: Option<f64>,
+}
+
+// Keep only the rendered layer. The real dialog and its actions end immediately.
+pub(super) fn finish_modals(ctx: &egui::Context) {
+    let key = egui::Id::new("modal-frame");
+    let active = ctx.data_mut(|d| {
+        d.remove_temp::<Option<egui::LayerId>>(key.with("live"))
+            .flatten()
+    });
+    if let Some(layer) = active {
+        let frame = ctx.graphics(|g| {
+            g.get(layer).map(|list| ModalFrame {
+                layer,
+                shapes: list.all_entries().cloned().collect(),
+                closing_at: None,
+            })
+        });
+        ctx.data_mut(|d| d.insert_temp(key, frame));
+        return;
+    }
+    let Some(mut frame) = ctx.data_mut(|d| d.remove_temp::<Option<ModalFrame>>(key).flatten())
+    else {
+        return;
+    };
+    let now = ctx.input(|i| i.time);
+    let elapsed = now - *frame.closing_at.get_or_insert(now);
+    if elapsed >= EXIT_SECONDS || !motion_enabled(ctx) {
+        return;
+    }
+    let t = (elapsed / EXIT_SECONDS) as f32;
+    let ease = t * t * (3. - 2. * t);
+    let shift = vec2(0., 8. * ease);
+    let mut painter = ctx.layer_painter(frame.layer);
+    painter.multiply_opacity(1. - ease);
+    ctx.memory_mut(|m| m.set_modal_layer(frame.layer));
+    let screen = ctx.screen_rect();
+    for item in &frame.shapes {
+        let mut shape = item.shape.clone();
+        let mut clip = item.clip_rect;
+        // The dimmed backdrop fades in place while the dialog slides down.
+        if !matches!(&shape, egui::Shape::Rect(rect) if rect.rect == screen) {
+            shape.translate(shift);
+            if clip != screen {
+                clip = clip.translate(shift);
+            }
+        }
+        painter.with_clip_rect(clip).add(shape);
+    }
+    ctx.data_mut(|d| d.insert_temp(key, Some(frame)));
+    ctx.request_repaint();
+}
+
+pub(super) fn enter_progress(ctx: &egui::Context, elapsed: f64) -> f32 {
+    if !motion_enabled(ctx) {
+        return 1.;
+    }
+    let fraction = (elapsed / ENTER_SECONDS).clamp(0., 1.) as f32;
+    if fraction < 1. {
+        ctx.request_repaint();
+    }
+    1. - (1. - fraction).powi(3)
+}
+
+pub(crate) fn animated_modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
+    let now = ctx.input(|i| i.time);
+    let pass = ctx.cumulative_pass_nr();
+    let key = id.with("modal-enter");
+    let start = ctx.data_mut(|d| {
+        let start = d
+            .get_temp::<(u64, f64)>(key)
+            .filter(|(last, _)| pass.saturating_sub(*last) <= 1)
+            .map_or(now, |(_, start)| start);
+        d.insert_temp(key, (pass, start));
+        start
+    });
+    let progress = enter_progress(ctx, now - start);
+    let motion = motion_enabled(ctx);
+    if motion {
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("modal-frame").with("live"),
+                Some(egui::LayerId::new(egui::Order::Foreground, id)),
+            )
+        });
+    }
+    let area = egui::Modal::default_area(id)
+        .fade_in(motion)
+        .anchor(egui::Align2::CENTER_CENTER, vec2(0., 10. * (1. - progress)));
+    egui::Modal::new(id).area(area)
+}
+
+// Nested screens share one copy of the main layer. Popups and notifications
+// live on other layers and never become part of the outgoing screen.
+#[derive(Clone)]
+struct ScreenFrame {
+    first: usize,
+    shapes: std::sync::Arc<[egui::epaint::ClippedShape]>,
+}
+
+#[derive(Clone)]
+struct ScreenSlide {
+    height: f32,
+    source_height: f32,
+    target: usize,
+    pass: u64,
+    range: std::ops::Range<usize>,
+    outgoing: Option<(ScreenFrame, std::ops::Range<usize>)>,
+    started: f64,
+    source: usize,
+}
+
+// The sidebar is drawn before the dashboard. Use the dashboard clock from
+// the previous pass so the two strips finish together, even on a slow frame.
+pub(super) fn slide_start(
+    ctx: &egui::Context,
+    region: &str,
+    source: usize,
+    target: usize,
+) -> Option<f64> {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<ScreenSlide>(egui::Id::new(("screen-slide", region))))
+        .filter(|s| {
+            s.pass + 1 == pass && s.source == source && s.target == target && s.outgoing.is_some()
+        })
+        .map(|s| s.started)
+}
+
+fn paint_outgoing(
+    ui: &Ui,
+    frame: &ScreenFrame,
+    range: std::ops::Range<usize>,
+    viewport: Rect,
+    shift: egui::Vec2,
+) {
+    let start = range.start.saturating_sub(frame.first);
+    let Some(items) = frame.shapes.get(start..start + range.len()) else {
+        return;
+    };
+    let painter = ui.painter();
+    for item in items {
+        let clip = item
+            .clip_rect
+            .intersect(viewport)
+            .translate(shift)
+            .intersect(viewport);
+        if clip.is_positive()
+            && item
+                .shape
+                .visual_bounding_rect()
+                .translate(shift)
+                .intersects(clip)
+        {
+            let mut shape = item.shape.clone();
+            shape.translate(shift);
+            painter.with_clip_rect(clip).add(shape);
+        }
+    }
+}
+
+pub(crate) fn screen_body(ui: &mut Ui, region: &str, target: usize, mut draw: impl FnMut(&mut Ui)) {
+    screen_strip(ui, region, target, false, |ui, _| draw(ui));
+}
+
+// Only the destination is live. Intermediate slots paint from local data and
+// never execute navigation, downloads or server setup.
+pub(crate) fn screen_strip(
+    ui: &mut Ui,
+    region: &str,
+    target: usize,
+    through: bool,
+    mut draw: impl FnMut(&mut Ui, Option<usize>),
+) {
+    let key = egui::Id::new(("screen-slide", region));
+    let frame_key = egui::Id::new(("screen-frame", ui.layer_id()));
+    let nesting = frame_key.with("nested");
+    let moving = frame_key.with("moving");
+    let pass = ui.ctx().cumulative_pass_nr();
+    let now = ui.input(|i| i.time);
+    let enabled = motion_enabled(ui.ctx());
+    let layer = ui.layer_id();
+    let ctx = ui.ctx().clone();
+    let index = || ctx.graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0));
+    let first = index();
+    let (outer, mut slide, steps) = ui.ctx().data_mut(|d| {
+        let outer = d.get_temp::<u64>(nesting) != Some(pass);
+        if outer {
+            d.insert_temp(nesting, pass);
+        }
+        let mut slide = d
+            .get_temp::<ScreenSlide>(key)
+            .filter(|s| enabled && s.pass + 1 == pass && d.get_temp::<u64>(moving) != Some(pass))
+            .unwrap_or(ScreenSlide {
+                height: 0.,
+                source_height: 0.,
+                target,
+                pass,
+                range: 0..0,
+                outgoing: None,
+                started: now,
+                source: target,
+            });
+        if slide.target != target {
+            slide.source_height = slide.height;
+            slide.outgoing = d
+                .get_temp::<ScreenFrame>(frame_key)
+                .map(|frame| (frame, slide.range.clone()));
+            slide.source = slide.target;
+            slide.target = target;
+            slide.started = now;
+        }
+        slide.pass = pass;
+        let steps = if through {
+            target.abs_diff(slide.source)
+        } else {
+            1
+        };
+        if now - slide.started >= SELECTION_SECONDS {
+            slide.outgoing = None;
+        }
+        if slide.outgoing.is_some() {
+            d.insert_temp(moving, pass);
+        }
+        (outer, slide, steps)
+    });
+    let bounds = ui.available_rect_before_wrap();
+    let mut offset = egui::Vec2::ZERO;
+    let viewport = ui.clip_rect().intersect(bounds);
+    let mut preview_height = 0_f32;
+    let progress = selection_progress(now - slide.started, steps);
+    if let Some((frame, range)) = &slide.outgoing {
+        let axis = if region == "profile" {
+            vec2(0., viewport.height() + 8.)
+        } else {
+            vec2(viewport.width() + 8., 0.)
+        };
+        let forward = target > slide.source;
+        let stride = if forward { axis } else { -axis };
+        let position = progress * steps as f32;
+        paint_outgoing(ui, frame, range.clone(), viewport, -stride * position);
+        for step in 1..steps {
+            let shift = stride * (step as f32 - position);
+            let clip = viewport.intersect(viewport.translate(shift));
+            if !clip.is_positive() {
+                continue;
+            }
+            let slot = if forward {
+                slide.source + step
+            } else {
+                slide.source - step
+            };
+            let mut preview = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt((region, "preview", slot))
+                    .max_rect(bounds.translate(shift)),
+            );
+            preview.set_clip_rect(clip);
+            // Preview callbacks only paint snapshots. Disabling the UI would tint the entire slide.
+            draw(&mut preview, Some(slot));
+            // Absorb input over intermediate frames, including controls in a preview.
+            ui.interact(clip, preview.id().with("shield"), Sense::click_and_drag());
+            preview_height = preview_height.max(preview.min_rect().height());
+        }
+        offset = stride * (steps as f32 - position);
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+    }
+    let mut body = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(region)
+            .max_rect(bounds.translate(offset)),
+    );
+    if slide.outgoing.is_some() {
+        body.set_clip_rect(viewport.intersect(viewport.translate(offset)));
+    }
+    if preview_height > 0. && region != "profile-tab" {
+        body.set_min_height(preview_height.min(viewport.height().max(0.)));
+    }
+    draw(&mut body, None);
+    let end = index();
+    let mut layout = body.min_rect().translate(-offset);
+    // Keep the card and its clip on the same timeline as the tab contents.
+    // A reversal starts at the last displayed height, even mid-transition.
+    if region == "profile-tab" && slide.outgoing.is_some() {
+        layout.set_height(egui::lerp(slide.source_height..=layout.height(), progress));
+    }
+    slide.height = layout.height();
+    if slide.outgoing.is_some() {
+        // A ScrollArea can extend beyond its card. Limit all primitives, including
+        // text using a custom painter, to the actual inner bounds of this panel.
+        let mut clip = viewport;
+        clip.max.y = clip
+            .bottom()
+            .min(layout.bottom().max(ui.min_rect().bottom()));
+        ctx.graphics_mut(|g| {
+            if let Some(list) = g.get_mut(layer) {
+                for i in first..end {
+                    list.mutate_shape(egui::layers::ShapeIdx(i), |item| {
+                        item.clip_rect = item.clip_rect.intersect(clip);
+                        if !item.clip_rect.is_positive() {
+                            item.shape = egui::Shape::Noop;
+                        }
+                    });
+                }
+            }
+        });
+    }
+    ui.advance_cursor_after_rect(layout);
+    // Capture the composite as displayed, so a rapid reversal starts from the
+    // last visible frame. Only the original outgoing range persists mid-slide.
+    let frame = if outer && enabled {
+        ui.ctx().graphics(|g| {
+            g.get(layer).map(|list| ScreenFrame {
+                first,
+                shapes: list
+                    .all_entries()
+                    .skip(first)
+                    .take(end - first)
+                    .cloned()
+                    .collect(),
+            })
+        })
+    } else {
+        None
+    };
+    slide.range = first..end;
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(key, slide);
+        if outer {
+            d.remove::<u64>(nesting);
+            d.remove::<u64>(moving);
+            if let Some(frame) = frame {
+                d.insert_temp(frame_key, frame);
+            } else {
+                d.remove::<ScreenFrame>(frame_key);
+            }
+        }
+    });
+}
+
 pub(super) fn rounded(fill: Color32, radius: u8, padding: i8) -> Frame {
     Frame::new()
         .fill(fill)
@@ -10,8 +364,213 @@ pub(crate) fn surface(fill: Color32, radius: u8, padding: i8) -> Frame {
     rounded(fill, radius, padding).stroke(Stroke::new(1.0_f32, border()))
 }
 
+pub(crate) fn dialog_title(ui: &mut Ui, title: &str, icon: &str) {
+    let tint = if icon == "Удалить" {
+        error_color()
+    } else {
+        accent()
+    };
+    let content = |ui: &mut Ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
+        ui.painter().rect_filled(r, 10, tint.gamma_multiply(0.10));
+        paint_action_icon(ui, r.center(), icon, tint);
+        ui.label(RichText::new(title).size(18.).strong().color(text_color()));
+    };
+    if ui.layout().main_dir().is_horizontal() {
+        content(ui);
+    } else {
+        ui.horizontal(content);
+    }
+}
+
 pub(crate) fn dialog_frame() -> Frame {
-    surface(card(), 17, 20)
+    surface(card(), 18, 20).shadow(egui::Shadow {
+        offset: [0, 10],
+        blur: 30,
+        spread: 0,
+        color: Color32::from_black_alpha(if LIGHT.get() { 32 } else { 65 }),
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Signal {
+    Online,
+    Pending,
+    Offline,
+    Failed,
+    Unknown,
+}
+
+impl Signal {
+    pub fn color(self) -> Color32 {
+        match self {
+            Self::Online => mint(),
+            Self::Pending => palette(0xf6c776, 0x854d08),
+            Self::Offline => muted(),
+            Self::Failed => error_color(),
+            Self::Unknown => palette(0x9ac4ee, 0x275782),
+        }
+    }
+
+    pub fn lamp(self, ui: &Ui, center: egui::Pos2) {
+        let color = self.color();
+        let pulse = if matches!(self, Self::Pending | Self::Online) && motion_enabled(ui.ctx()) {
+            ui.ctx().request_repaint_after(Duration::from_millis(40));
+            let rate = if self == Self::Pending { 6. } else { 2.7 };
+            0.5 + 0.5 * (ui.input(|i| i.time) as f32 * rate).cos()
+        } else {
+            0.
+        };
+        ui.painter().circle_filled(
+            center,
+            6. + 2. * pulse,
+            color.gamma_multiply(0.12 + 0.1 * pulse),
+        );
+        if self == Self::Unknown || self == Self::Offline {
+            ui.painter()
+                .circle_stroke(center, 3.3, Stroke::new(1.5_f32, color));
+        } else {
+            ui.painter().circle_filled(center, 3.6, color);
+        }
+    }
+}
+
+pub(crate) fn status_light(ui: &mut Ui, signal: Signal, label: &str) -> Response {
+    let font = FontId::proportional(12.);
+    let width = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), signal.color())
+        .size()
+        .x;
+    let (r, response) = ui.allocate_exact_size(
+        vec2((width + 34.).min(ui.available_width()), 24.),
+        Sense::hover(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
+    ui.painter().rect_filled(
+        r,
+        12,
+        signal
+            .color()
+            .gamma_multiply(if LIGHT.get() { 0.08 } else { 0.10 }),
+    );
+    signal.lamp(ui, r.left_center() + vec2(12., 0.));
+    ui.painter()
+        .with_clip_rect(r.intersect(ui.clip_rect()))
+        .text(
+            r.left_center() + vec2(24., 0.),
+            Align2::LEFT_CENTER,
+            label,
+            font,
+            signal.color(),
+        );
+    response
+}
+
+pub(crate) enum Install {
+    Ssh,
+    Awg,
+    Vless,
+    OpenFlux,
+}
+pub(crate) fn install_progress(ui: &mut Ui, job: &crate::invites::SetupProgress, kind: Install) {
+    let en = ENGLISH.get();
+    let (title, steps) = match kind {
+        Install::Ssh => (
+            "SSH VPN",
+            [
+                ("Проверяем сервер", "Checking server"),
+                ("Настраиваем VPN", "Setting up VPN"),
+                ("Настраиваем приглашения", "Setting up invitations"),
+                ("Проверяем результат", "Verifying setup"),
+            ],
+        ),
+        Install::Awg => (
+            "AmneziaWG",
+            [
+                ("Проверяем Docker", "Checking Docker"),
+                ("Загружаем образ", "Downloading image"),
+                ("Запускаем контейнер", "Starting container"),
+                ("Регистрируем устройство", "Registering device"),
+            ],
+        ),
+        Install::Vless => (
+            "VLESS",
+            [
+                ("Проверяем параметры", "Validating settings"),
+                ("Подготавливаем Docker", "Preparing Docker"),
+                ("Настраиваем Xray", "Configuring Xray"),
+                ("Проверяем запуск", "Verifying startup"),
+            ],
+        ),
+        Install::OpenFlux => (
+            "OpenFlux",
+            [
+                ("Загружаем установщик", "Downloading installer"),
+                ("Проверяем настройки", "Checking settings"),
+                ("Устанавливаем узел", "Installing node"),
+                ("Проверяем запуск", "Verifying startup"),
+            ],
+        ),
+    };
+    let step = job.stage();
+    let (ru, eng) = if step == 1 {
+        ("Подключаемся по SSH", "Connecting via SSH")
+    } else {
+        steps[usize::from(step - 2)]
+    };
+    let secs = job.started.elapsed().as_secs();
+    if secs >= 45 {
+        ui.label(
+            RichText::new(if en {
+                "Still waiting for the server. You can continue working."
+            } else {
+                "Ждём ответ сервера. Можно продолжать работу."
+            })
+            .size(13.)
+            .color(muted()),
+        );
+    }
+    ui.ctx().request_repaint_after(Duration::from_millis(500));
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).size(16.).strong());
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(
+                RichText::new(format!("{:02}:{:02}", secs / 60, secs % 60))
+                    .monospace()
+                    .color(muted()),
+            );
+        });
+    });
+    ui.add_space(9.);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.), Sense::hover());
+    let w = (r.width() - 16.) / 5.;
+    for i in 0..5_u8 {
+        let start = r.min + vec2(f32::from(i) * (w + 4.), 0.);
+        let fill = if i + 1 < step {
+            accent_fill()
+        } else if i + 1 == step {
+            mix(accent_fill(), row(), 0.42)
+        } else {
+            border()
+        };
+        ui.painter()
+            .rect_filled(Rect::from_min_size(start, vec2(w, 6.)), 3, fill);
+    }
+    ui.add_space(8.);
+    ui.horizontal(|ui| {
+        status_light(ui, Signal::Pending, if en { eng } else { ru });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.colored_label(
+                muted(),
+                if en {
+                    format!("Step {step} of 5")
+                } else {
+                    format!("Этап {step} из 5")
+                },
+            );
+        });
+    });
 }
 
 pub(crate) fn badge(ui: &mut Ui, label: &str, active: bool) -> Response {
@@ -63,9 +622,17 @@ pub(super) fn toolbar_button(ui: &mut Ui, label: &str) -> (Rect, Response) {
 
 pub(crate) fn icon_button(ui: &mut Ui, label: &str, danger: bool) -> (Rect, Response) {
     let (rect, response, hover) = control(ui, vec2(36.0, 36.0), label);
+    let tip = match label {
+        "Отозвать" => "Закрыть пользователю доступ к серверу",
+        "Пересоздать конфигурацию" => {
+            "Заменить ключи. Старая конфигурация перестанет работать."
+        }
+        "Восстановить доступ" => "Снова разрешить подключение к серверу",
+        _ => label,
+    };
     if danger {
         paint_danger(ui, rect, hover);
-        return (rect, response.on_hover_text(tr(label)));
+        return (rect, response.on_hover_text(tr(tip)));
     }
     ui.painter().rect(
         rect,
@@ -74,7 +641,7 @@ pub(crate) fn icon_button(ui: &mut Ui, label: &str, danger: bool) -> (Rect, Resp
         Stroke::new(1.0_f32, border()),
         StrokeKind::Inside,
     );
-    (rect, response.on_hover_text(tr(label)))
+    (rect, response.on_hover_text(tr(tip)))
 }
 
 pub(super) fn tunnel_switch(ui: &mut Ui, enabled: bool) -> Response {
@@ -83,7 +650,17 @@ pub(super) fn tunnel_switch(ui: &mut Ui, enabled: bool) -> Response {
     } else {
         "Подключить"
     };
-    let (rect, response, hover) = control(ui, vec2(52.0, 38.0), label);
+    let wide = ui.available_width() >= 150.;
+    let width = if wide { 150. } else { 58. };
+    let (rect, response, hover) = control(ui, vec2(width, 40.), label);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            ui.is_enabled(),
+            enabled,
+            tr(label),
+        )
+    });
     ui.painter().rect(
         rect,
         9,
@@ -91,7 +668,16 @@ pub(super) fn tunnel_switch(ui: &mut Ui, enabled: bool) -> Response {
         Stroke::new(1.0_f32, border()),
         StrokeKind::Inside,
     );
-    let track = Rect::from_center_size(rect.center(), vec2(33.0, 19.0));
+    if wide {
+        ui.painter().text(
+            rect.left_center() + vec2(12., 0.),
+            Align2::LEFT_CENTER,
+            tr(label),
+            FontId::proportional(14.),
+            text_color(),
+        );
+    }
+    let track = Rect::from_center_size(rect.right_center() - vec2(29., 0.), vec2(39., 22.));
     ui.painter().rect_filled(
         track,
         10,
@@ -109,10 +695,10 @@ pub(super) fn tunnel_switch(ui: &mut Ui, enabled: bool) -> Response {
     } else {
         0.0
     };
-    let x = egui::lerp(track.left() + 9.0..=track.right() - 9.0, position);
+    let x = egui::lerp(track.left() + 11.0..=track.right() - 11.0, position);
     ui.painter().circle_filled(
         pos2(x, track.center().y),
-        6.5,
+        8.,
         if enabled {
             palette(0x1e320b, 0x243609)
         } else {
@@ -131,6 +717,33 @@ pub(crate) fn action_row(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     );
 }
 
+/// Place the primary action first, at the trailing edge. Reserve only one
+/// row of height unless the buttons need to wrap in a narrow pane.
+pub(crate) fn right_actions<R>(
+    ui: &mut Ui,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<R> {
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), 40.),
+        Layout::right_to_left(Align::Center).with_main_wrap(true),
+        |ui| {
+            ui.spacing_mut().item_spacing = vec2(8., 8.);
+            content(ui)
+        },
+    )
+}
+
+/// Fill the space left of a trailing action with a left-aligned, wrapping note.
+pub(super) fn action_note(ui: &mut Ui, text: RichText) {
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_size_before_wrap().x, 40.),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.add(egui::Label::new(text).wrap());
+        },
+    );
+}
+
 pub(crate) fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(rect, 0, border());
@@ -142,17 +755,18 @@ pub(super) fn detail_row(ui: &mut Ui, label: &str, value: &str) {
     } else {
         10
     };
-    surface(row(), 9, 10)
-        .inner_margin(egui::Margin::symmetric(12, padding))
+    Frame::NONE
+        .inner_margin(egui::Margin::symmetric(12, padding + 1))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(tr(label)).strong());
+                ui.label(RichText::new(tr(label)).size(13.).color(muted()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add(
-                        egui::Label::new(RichText::new(value).monospace().color(muted()))
+                        egui::Label::new(RichText::new(value).size(14.).color(text_color()))
                             .truncate(),
-                    );
+                    )
+                    .on_hover_text(value);
                 });
             });
         });
@@ -200,8 +814,16 @@ pub(super) fn sidebar_body(
 pub(crate) fn control(ui: &mut Ui, size: egui::Vec2, label: &str) -> (Rect, Response, f32) {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tr(label))
     });
+    if response.has_focus() && ui.is_enabled() {
+        ui.painter().rect_stroke(
+            rect.expand(2.),
+            10,
+            Stroke::new(1.5_f32, accent()),
+            StrokeKind::Outside,
+        );
+    }
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hover = ui.ctx().animate_bool_with_time(
         response.id,
@@ -303,7 +925,12 @@ pub(super) fn paint_selection_label(
         let mut galley =
             ui.painter()
                 .layout_no_wrap(tr(label).to_owned(), FontId::proportional(size), color);
-        let label_width = rect.width() - 32.0;
+        let icon_space = if icons::action_icon(label).is_some() {
+            22.0
+        } else {
+            0.0
+        };
+        let label_width = rect.width() - icon_space - 10.0;
         if galley.size().x > label_width {
             let font_size = (size * label_width / galley.size().x).max(11.0);
             galley = ui.painter().layout_no_wrap(
@@ -312,7 +939,7 @@ pub(super) fn paint_selection_label(
                 color,
             );
         }
-        let left = (rect.center().x - (galley.size().x + 22.0) * 0.5).max(rect.left() + 6.0);
+        let left = (rect.center().x - (galley.size().x + icon_space) * 0.5).max(rect.left() + 6.0);
         icons::paint(
             ui,
             pos2(left + 8.0, rect.center().y),
@@ -321,7 +948,7 @@ pub(super) fn paint_selection_label(
             emphasis,
         );
         let painter = ui.painter().with_clip_rect(rect.shrink(4.0));
-        let origin = pos2(left + 22.0, rect.center().y - galley.size().y * 0.5);
+        let origin = pos2(left + icon_space, rect.center().y - galley.size().y * 0.5);
         // Fade in a sub-pixel second pass to increase weight without moving the glyphs.
         if emphasis > 0.0 {
             let tint = color.gamma_multiply(0.38 * emphasis);
@@ -403,56 +1030,26 @@ pub(crate) fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, se
             .password(secret)
             .hint_text(tr(hint))
             .min_size(vec2(0.0, 20.0))
-            .font(FontId::proportional(12.0)),
+            .font(FontId::proportional(14.0)),
     );
 }
 
 pub(super) fn field_label(ui: &mut Ui, label: &str) {
-    ui.label(RichText::new(tr(label)).size(12.0).strong());
+    ui.label(RichText::new(tr(label)).size(13.).color(muted()));
 }
 
 pub(crate) fn form_action(ui: &mut Ui, label: &str, width: f32, primary: bool) -> Response {
-    let (rect, response, hover) = control(ui, vec2(width, 38.0), label);
-    let fill = if primary {
-        mix(accent_fill(), Color32::from_rgb(220, 246, 169), hover)
-    } else {
-        mix(card(), hover_color(), hover)
-    };
-    ui.painter().rect(
-        rect,
-        9,
-        fill,
-        Stroke::new(
-            1.0_f32,
-            if primary {
-                Color32::TRANSPARENT
-            } else {
-                border()
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        tr(label),
-        FontId::proportional(14.0),
-        if primary {
-            palette(0x1e320b, 0x243609)
-        } else {
-            text_color()
-        },
-    );
-    response
+    draw_pill(ui, label, vec2(width, 38.), primary)
 }
 
 pub(crate) fn form_field(ui: &mut Ui, label: &str, edit: egui::TextEdit<'_>) {
-    field_label(ui, label);
-    text_input(ui, edit);
+    let caption = ui.label(RichText::new(tr(label)).size(13.).color(muted()));
+    text_input(ui, edit).labelled_by(caption.id);
 }
 
 pub(super) fn input_frame() -> Frame {
-    surface(rail(), 9, 9).stroke(Stroke::new(1_f32, palette(0x637e90, 0x75899a)))
+    surface(palette(0x0d1720, 0xfafcfd), 10, 9)
+        .stroke(Stroke::new(1_f32, palette(0x607583, 0x798c9b)))
 }
 
 pub(crate) fn text_input(ui: &mut Ui, edit: egui::TextEdit<'_>) -> Response {
@@ -460,12 +1057,18 @@ pub(crate) fn text_input(ui: &mut Ui, edit: egui::TextEdit<'_>) -> Response {
     let response = frame
         .content_ui
         .add(edit.frame(false).desired_width(f32::INFINITY));
-    if response.has_focus() {
-        frame.frame.fill = hover_color();
-        frame.frame.stroke.color = palette(0x96c8dd, 0x326886);
-    } else if response.hovered() {
-        frame.frame.fill = mix(rail(), hover_color(), 0.45);
-    }
+    let fade = |key, active| {
+        if motion_enabled(ui.ctx()) {
+            ui.ctx()
+                .animate_bool_with_time(response.id.with(key), active, 0.16)
+        } else {
+            u8::from(active) as f32
+        }
+    };
+    let focus = fade("input-focus", response.has_focus());
+    let hover = fade("input-hover", response.hovered());
+    frame.frame.fill = mix(frame.frame.fill, hover_color(), 0.26 * hover + 0.56 * focus);
+    frame.frame.stroke.color = mix(frame.frame.stroke.color, accent(), focus);
     frame.end(ui);
     response
 }

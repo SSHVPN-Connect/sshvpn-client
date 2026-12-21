@@ -32,7 +32,7 @@ impl Desktop {
         };
         let downloading = matches!(self.update, Some(UpdateJob::Download(..)));
         let blocked = self.update_block_reason();
-        let dialog = egui::Modal::new(egui::Id::new("available_update"))
+        let dialog = crate::ui::animated_modal(ctx, egui::Id::new("available_update"))
             .frame(dialog_frame())
             .show(ctx, |ui| {
                 ui.set_width(386.0);
@@ -45,7 +45,7 @@ impl Desktop {
                         Stroke::new(1.0_f32, border()),
                         StrokeKind::Inside,
                     );
-                    paint_action_icon(ui, mark.center(), "Обновить", mint());
+                    paint_action_icon(ui, mark.center(), "Загрузить обновление", mint());
                     ui.heading(RichText::new(tr("Доступно обновление")).size(19.0).strong());
                 });
                 ui.add_space(10.0);
@@ -136,7 +136,7 @@ impl Desktop {
                     ui.label(RichText::new(tr(reason)).color(muted()));
                     ui.add_space(8.0);
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                crate::ui::right_actions(ui, |ui| {
                     let install = ui
                         .add_enabled_ui(blocked.is_none(), |ui| {
                             pill(ui, "Обновить", 122.0, true).clicked()

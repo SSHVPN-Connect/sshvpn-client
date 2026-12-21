@@ -25,6 +25,8 @@ mod elevation;
 mod instance;
 mod invite_ui;
 mod invites;
+#[cfg(windows)]
+mod openflux;
 mod profiles;
 mod ru_ranges;
 #[cfg(windows)]
