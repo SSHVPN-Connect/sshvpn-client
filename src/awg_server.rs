@@ -215,7 +215,7 @@ impl Share {
                 ui.spacing_mut().item_spacing.y = 12.;
                 let mut close = false;
                 action_row(ui, |ui| {
-                    ui.heading(tr("Поделиться"));
+                    dialog_title(ui, tr("Поделиться"), "Поделиться");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         close = icon(ui, "Закрыть", text_color()).clicked()
                     });
@@ -802,6 +802,18 @@ fn icon(ui: &mut Ui, label: &str, color: Color32) -> Response {
     response
 }
 
+pub(super) fn profile_share_button(ui: &mut Ui) -> Response {
+    let button = if ui.available_width() >= 152. {
+        compact_pill(ui, "Поделиться", 152., false)
+    } else {
+        icon(ui, "Поделиться", text_color())
+    };
+    button.on_hover_text(lang(
+        "Включает приватный ключ устройства",
+        "Includes the device private key",
+    ))
+}
+
 impl Manager {
     pub(super) fn busy(&self) -> bool {
         self.job.is_some()
@@ -861,20 +873,12 @@ impl Manager {
     }
 
     pub(super) fn share_profile(&mut self, ui: &mut Ui, profile: &SavedProfile) {
-        crate::ui::right_actions(ui, |ui| {
-            if compact_pill(ui, "Поделиться", 152., false)
-                .on_hover_text(lang(
-                    "Включает приватный ключ устройства",
-                    "Includes the private key",
-                ))
-                .clicked()
-            {
-                match Client::connection_secret(profile) {
-                    Ok(config) => self.share = Some(Share::new(&profile.name, config)),
-                    Err(error) => self.message = Some(Err(error)),
-                }
+        if profile_share_button(ui).clicked() {
+            match Client::connection_secret(profile) {
+                Ok(config) => self.share = Some(Share::new(&profile.name, config)),
+                Err(error) => self.message = Some(Err(error)),
             }
-        });
+        }
         self.share_dialog(ui);
     }
 
@@ -1113,18 +1117,24 @@ impl Manager {
                 ui.spacing_mut().item_spacing.y = 12.;
                 let (title, confirm, operation) = match dialog.action {
                     Action::Create if empty => ("Настроить сервер", "Настроить AWG", "setup"),
-                    Action::Create => ("Создать профиль","Добавить","create"),
+                    Action::Create => ("Добавить пользователя","Добавить","create"),
                     Action::Rename => ("Переименовать","Сохранить","rename"),
                     Action::Rotate => ("Пересоздать конфигурацию","Пересоздать","rotate"),
                     Action::Revoke => ("Отозвать","Отозвать","revoke"),
                 };
-                ui.heading(tr(title));
+                let icon = match dialog.action {
+                    Action::Create => "Добавить",
+                    Action::Rename => "Редактировать",
+                    Action::Rotate => "Пересоздать конфигурацию",
+                    Action::Revoke => "Отозвать",
+                };
+                dialog_title(ui,tr(title),icon);
                 if empty {
                     ui.label(lang("Установим Docker и AmneziaWG. UDP-порт выберется автоматически.", "Install Docker and AmneziaWG with an automatically assigned UDP port."));
                 }
                 let editing = matches!(dialog.action, Action::Create | Action::Rename);
                 if editing {
-                    field(ui,"Имя профиля",&mut dialog.name,"AmneziaWG",false);
+                    field(ui,"Имя устройства",&mut dialog.name,"AmneziaWG",false);
                 } else {
                     ui.strong(format!("{} · {}",dialog.name,dialog.ip));
                     ui.label(if dialog.action == Action::Rotate {

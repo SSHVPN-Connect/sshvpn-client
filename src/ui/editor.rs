@@ -14,6 +14,11 @@ impl Desktop {
     }
     pub(super) fn login_fields(ui: &mut Ui, client: &mut Client, credentials_only: bool) {
         let profile = &mut client.draft;
+        let gap = if ui.ctx().screen_rect().height() < 580. {
+            4.
+        } else {
+            8.
+        };
         let old_server = profile.connection.server.clone();
         let old_user = profile.connection.user.clone();
         if credentials_only {
@@ -29,7 +34,7 @@ impl Desktop {
                     false,
                 );
             });
-            ui.add_space(8.0);
+            ui.add_space(gap);
         }
         let previous = profile.authentication;
         ui.columns(2, |cols| {
@@ -49,7 +54,7 @@ impl Desktop {
                     .max(50.0);
                 let options = [
                     (Authentication::Password, "Пароль SSH", width),
-                    (Authentication::Key, "Приватный ключ", width),
+                    (Authentication::Key, "SSH-ключ", width),
                 ];
                 if let Some(value) = selection_group(ui, "auth", profile.authentication, &options) {
                     profile.authentication = value;
@@ -62,7 +67,7 @@ impl Desktop {
         {
             client.password.clear();
         }
-        ui.add_space(8.0);
+        ui.add_space(gap);
         if profile.authentication == Authentication::Key {
             field_label(ui, "Файл приватного ключа");
             input_frame().inner_margin(3.).show(ui, |ui| {
@@ -109,7 +114,7 @@ impl Desktop {
                     },
                 );
             });
-            ui.add_space(8.0);
+            ui.add_space(gap);
         }
         let label = if profile.authentication == Authentication::Key {
             "Пароль приватного ключа"
@@ -197,7 +202,7 @@ impl Desktop {
         }
         if labels.len() > 1 {
             let previous = self.hosted_access;
-            tools::list_picker(ui, "hosted-credentials", &labels, &mut self.hosted_access);
+            dropdown::list_picker(ui, "hosted-credentials", &labels, &mut self.hosted_access);
             if previous != self.hosted_access {
                 self.client.password.clear();
             }
@@ -328,7 +333,9 @@ impl Desktop {
                     .id_salt("awg-config")
                     .password(true)
                     .char_limit(65536)
-                    .desired_rows(if self.client.profiles.selected.is_none() {
+                    .desired_rows(if ui.ctx().screen_rect().height() < 580. {
+                        6
+                    } else if self.client.profiles.selected.is_none() {
                         8
                     } else {
                         4
@@ -723,9 +730,10 @@ impl Desktop {
         self.setup_minimized = false;
         let id = egui::Id::new("profile_editor");
         let width = (ctx.screen_rect().width() - 70.0).clamp(300.0, 520.0);
+        let compact = ctx.screen_rect().height() < 580.;
+        let padding = if compact { 15 } else { 22 };
         let modal = crate::ui::animated_modal(ctx, id)
-            .frame(dialog_frame().inner_margin(22))
-            .backdrop_color(Color32::from_rgba_unmultiplied(13, 13, 23, 185));
+            .frame(dialog_frame().inner_margin(egui::Margin::symmetric(22, padding)));
         let result = modal.show(ctx, |ui| {
             ui.set_width(width - 44.0);
             if self.awg_setup.is_some() || self.profile_setup.is_some() {
@@ -793,13 +801,17 @@ impl Desktop {
             let creating = self.client.profiles.selected.is_none();
             let tabs = creating && !self.method_setup;
             if tabs {
-                ui.add_space(10.);
+                ui.add_space(if compact { 5. } else { 10. });
                 self.profile_sources(ui);
             }
             let importing = self.invitations.is_import_open();
             let limit = (ctx.screen_rect().height()
                 - if tabs && !importing {
-                    280.
+                    if compact {
+                        256.
+                    } else {
+                        280.
+                    }
                 } else if tabs {
                     232.
                 } else {
@@ -828,7 +840,8 @@ impl Desktop {
             } else {
                 limit.min(if tabs { desired } else { 460. })
             };
-            ui.add_space(10.0);
+            ui.add_space(if compact { 5. } else { 10. });
+            ui.visuals_mut().widgets.inactive.fg_stroke.color = muted();
             let scroll = &mut ui.spacing_mut().scroll;
             scroll.floating = false;
             scroll.bar_width = 5.0;

@@ -209,37 +209,7 @@ pub(super) fn ru_exclusion_control(
             }));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_enabled_ui(!routing.by_application, |ui| {
-                    let (rect, response) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
-                    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if response.clicked() {
-                        routing.exclude_ru = !routing.exclude_ru;
-                    }
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::WidgetType::Checkbox,
-                            ui.is_enabled(),
-                            routing.exclude_ru,
-                            tr("Российские IP напрямую"),
-                        )
-                    });
-                    let active = routing.exclude_ru;
-                    let t=animated_flag(ui,response.id.with("ru"),active,0.2);
-                    let track=mix(row(),accent_fill(),t);
-                    let knob=mix(muted(),palette(0x0c1218,0xecf1f4),t);
-                    let x=egui::lerp(rect.left()+11.0..=rect.right()-11.,t);
-                    let outline = if response.has_focus() || response.hovered() {
-                        accent()
-                    } else {
-                        border()
-                    };
-                    ui.painter().rect_filled(rect, 11.0, track);
-                    ui.painter().rect_stroke(
-                        rect,
-                        11.0,
-                        Stroke::new(1.0_f32, outline),
-                        StrokeKind::Inside,
-                    );
-                    ui.painter().circle_filled(pos2(x, rect.center().y), 7.0, knob);
+                    setting_switch(ui, tr("Российские IP напрямую"), &mut routing.exclude_ru);
                 });
             });
         });

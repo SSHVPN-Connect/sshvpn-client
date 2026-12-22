@@ -773,7 +773,7 @@ fn profile_controls_align_in_both_themes() {
                 ..Default::default()
             },
         );
-        for width in [700., 1000.] {
+        for (width, height) in [(700., 520.), (700., 660.), (1000., 660.)] {
             let mut password_top = 0.;
             for page in [
                 "SSH",
@@ -847,7 +847,7 @@ fn profile_controls_align_in_both_themes() {
                         egui::RawInput {
                             screen_rect: Some(Rect::from_min_size(
                                 egui::Pos2::ZERO,
-                                vec2(width, 660.),
+                                vec2(width, height),
                             )),
                             ..Default::default()
                         },
@@ -874,7 +874,7 @@ fn profile_controls_align_in_both_themes() {
                 };
                 if wizard {
                     let y = center("Новый профиль");
-                    assert!(y >= 20. && center("Отмена") < 650., "{page}: {y}");
+                    assert!(y >= 20. && center("Отмена") < height - 20., "{page}: {y}");
                     if page == "password" {
                         password_top = y;
                         assert!(
@@ -885,6 +885,10 @@ fn profile_controls_align_in_both_themes() {
                         );
                     }
                     if page == "key" {
+                        assert!(
+                            center("Пароль приватного ключа") + 50. < center("Отмена"),
+                            "passphrase cut off at {height}"
+                        );
                         assert!(y < password_top, "the key picker needs additional room");
                     }
                     if page == "subscription" {
@@ -1930,6 +1934,14 @@ fn management_shows_only_current_server_credentials_and_services() {
     for label in ["Учётные данные SSH", "Установленные службы"] {
         assert!(rect_for(&frame, label).unwrap().bottom() < 520.);
     }
+    desktop.profile_tab = ProfileTab::Routing;
+    desktop.animate_connection = false;
+    let frame = draw(&mut desktop, vec![]);
+    let header = rect_for(&frame, "Управление сервером").unwrap();
+    let tab = rect_for(&frame, "Маршрутизация").unwrap();
+    assert!(rect_for(&frame, "Учётные данные SSH").is_some());
+    assert!(!frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect.contains(tab.center()) && r.rect.contains(header.center()) && r.rect.left() > 200.)));
     assert_eq!(desktop.client.profiles.servers.len(), 1);
 }
 

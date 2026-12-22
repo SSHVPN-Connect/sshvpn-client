@@ -99,75 +99,6 @@ fn outcome(ms: u32, reason: &str) -> String {
     }
     .to_owned()
 }
-pub(super) fn list_picker(ui: &mut Ui, key: &str, names: &[String], index: &mut usize) {
-    let w = ui.available_width();
-    let (rect, r, hover) = control(ui, vec2(w, 40.), &names[*index]);
-    let id = ui.make_persistent_id(key);
-    if r.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(id));
-    }
-    let focused = r.has_focus() || ui.memory(|m| m.is_popup_open(id));
-    ui.painter().rect(
-        rect,
-        9,
-        mix(
-            rail(),
-            hover_color(),
-            if focused { 1. } else { hover * 0.45 },
-        ),
-        Stroke::new(1_f32, border()),
-        StrokeKind::Inside,
-    );
-    let mut clip = r.rect;
-    clip.max.x -= 32.;
-    ui.painter().with_clip_rect(clip).text(
-        r.rect.left_center() + vec2(13., 0.),
-        Align2::LEFT_CENTER,
-        &names[*index],
-        FontId::proportional(14.),
-        text_color(),
-    );
-    let openness = animated_flag(
-        ui,
-        id.with("arrow"),
-        ui.memory(|m| m.is_popup_open(id)),
-        0.14,
-    );
-    paint_menu_arrow(ui, r.rect.shrink(5.), openness);
-    let mut anchor = r.clone();
-    anchor.rect = anchor.rect.translate(vec2(0., 4.));
-    egui::popup::popup_below_widget(
-        ui,
-        id,
-        &anchor,
-        egui::popup::PopupCloseBehavior::CloseOnClickOutside,
-        |ui| {
-            ui.multiply_opacity(0.35 + 0.65 * openness);
-            egui::ScrollArea::vertical()
-                .max_height(240.)
-                .show(ui, |ui| {
-                    for (i, name) in names.iter().enumerate() {
-                        let chosen = i == *index;
-                        let b = egui::Button::new(RichText::new(name).color(if chosen {
-                            accent()
-                        } else {
-                            text_color()
-                        }))
-                        .corner_radius(8)
-                        .fill(if chosen {
-                            hover_color()
-                        } else {
-                            Color32::TRANSPARENT
-                        });
-                        if ui.add_sized(vec2((w - 24.).max(60.), 32.), b).clicked() {
-                            *index = i;
-                            ui.memory_mut(|m| m.close_popup());
-                        }
-                    }
-                });
-        },
-    );
-}
 #[cfg(windows)]
 fn zapret_dir() -> std::path::PathBuf {
     // The Windows helper only accepts changes from the installed application directory.
@@ -632,6 +563,7 @@ impl Tools {
     #[cfg(windows)]
     fn zapret(&mut self, ui: &mut Ui) {
         let busy = self.zap.is_some();
+        let checking = busy && self.task == "Check";
         let installed = !self.setup.names.is_empty();
         let mut action = None;
         let wide = ui.available_width() >= 530.;
@@ -666,7 +598,7 @@ impl Tools {
                 self.setup.index = self.setup.index.min(self.setup.names.len() - 1);
                 let prev = self.setup.index;
                 ui.add_enabled_ui(!busy, |ui| {
-                    list_picker(
+                    dropdown::list_picker(
                         ui,
                         "zapret-strategies",
                         &self.setup.names,
@@ -688,8 +620,9 @@ impl Tools {
                         ui.horizontal(|ui| {
                             ui.label(label);
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if tunnel_switch(ui, *value == 1, false).clicked() {
-                                    *value = 1 - *value;
+                                let mut on = *value == 1;
+                                if setting_switch(ui, label, &mut on) {
+                                    *value = if on { 1 } else { 0 };
                                     action = Some("Apply");
                                 }
                             });
@@ -727,6 +660,25 @@ impl Tools {
                 };
                 ui.label(RichText::new(version).color(muted()).size(13.));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if checking {
+                        let elapsed = self.zap_time.map_or(0, |t| t.elapsed().as_secs());
+                        let label = format!(
+                            "{}  ·  {:02}:{:02}",
+                            lang("Проверяем обновления…", "Checking for updates…"),
+                            elapsed / 60,
+                            elapsed % 60
+                        );
+                        if wide {
+                            busy_action(ui, 246., &label);
+                        } else {
+                            let (rect, response) =
+                                ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
+                            ui.painter().rect_filled(rect, 9, row());
+                            activity_icon(ui, rect.center());
+                            response.on_hover_text(label);
+                        }
+                        return;
+                    }
                     let check = ui
                         .add_enabled_ui(!busy, |ui| {
                             if wide {
@@ -769,7 +721,7 @@ impl Tools {
             }
         });
 
-        if busy && self.task != "State" {
+        if busy && !checking && self.task != "State" {
             let info = step(&self.ticket);
             let pct = info["percent"].as_u64().unwrap_or(0).min(100) as usize;
             match self.task.as_str() {
@@ -970,7 +922,7 @@ impl Tools {
                             self.admin=self.admin.min(admins.len()-1);
                             let names:Vec<_>=admins.iter().map(|p|format!("{} · {}",p.name,p.connection.server)).collect();
                             let previous=self.admin;
-                            list_picker(ui,"admin-profile",&names,&mut self.admin);
+                            dropdown::list_picker(ui,"admin-profile",&names,&mut self.admin);
                             if self.admin!=previous {self.result=None;}
                             if let Some(v)=selection_group(ui,"remote",self.remote,&[(false,lang("Доступность","Reachability"),154.),(true,lang("Сеть на сервере","Server network"),172.)]){
                                 self.remote=v;self.result=None;
@@ -1383,6 +1335,13 @@ mod tests {
                             })
                             .unwrap_or_else(|| panic!("{label}"))
                     };
+                    let connect_labels = frame.shapes.iter().filter(|s| {
+                        matches!(&s.shape, egui::Shape::Text(t) if matches!(t.galley.job.text.as_str(), "Подключить" | "Отключить"))
+                    }).count();
+                    assert!(
+                        connect_labels <= 1,
+                        "Only the connection switch should have a connection label"
+                    );
                     assert!((center("Проверка стратегий") - center("Проверить все")).abs() <= 1.);
                     let remove = center(if confirm {
                         "Подтвердить удаление"
@@ -1404,6 +1363,46 @@ mod tests {
         assert!(tools.result.is_none());
         assert_eq!(client.notices, vec![("diagnostic error".to_string(), true)]);
     }
+    #[cfg(windows)]
+    #[test]
+    fn zapret_check_keeps_strategy_section_in_place() {
+        let ctx = egui::Context::default();
+        for width in [420., 716.] {
+            let mut tools = Tools::default();
+            tools.setup.names.push("Example".into());
+            let draw = |tools: &mut Tools| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 820.))),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| tools.zapret(ui));
+                    },
+                )
+            };
+            let baseline = draw(&mut tools);
+            tools.task = "Check".into();
+            tools.zap = Some(thread::spawn(|| Ok((false, String::new()))));
+            let checking = draw(&mut tools);
+            let section = |f: &egui::FullOutput| {
+                f.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.job.text == "Проверка стратегий" => {
+                            Some(t.pos.y)
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            assert_eq!(section(&baseline), section(&checking));
+            if width > 530. {
+                assert!(checking.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text.starts_with("Проверяем обновления"))));
+            }
+        }
+    }
+
     #[test]
     fn single_port() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

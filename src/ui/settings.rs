@@ -1,6 +1,78 @@
 use super::*;
 
 pub(super) const PAGE: u8 = 3;
+const INTERVALS: [u8; 7] = [1, 3, 5, 10, 15, 30, 60];
+
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct IdleReturn {
+    pub enabled: bool,
+    pub minutes: u8,
+}
+
+impl Default for IdleReturn {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            minutes: 5,
+        }
+    }
+}
+
+impl IdleReturn {
+    fn index(self) -> usize {
+        INTERVALS
+            .iter()
+            .position(|&m| m == self.minutes)
+            .unwrap_or(2)
+    }
+
+    pub(super) fn timeout(self) -> Duration {
+        Duration::from_secs(u64::from(INTERVALS[self.index()]) * 60)
+    }
+
+    fn show(&mut self, ui: &mut Ui) {
+        let title = label("Возврат на главный экран", "Return to home");
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 40.),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                let available = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    vec2(available - 184., 40.),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.;
+                        ui.strong(title);
+                        ui.label(
+                            RichText::new(label("После бездействия", "After inactivity"))
+                                .size(12.)
+                                .color(muted()),
+                        );
+                    },
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    setting_switch(ui, title, &mut self.enabled);
+                    ui.add_space(4.);
+                    ui.allocate_ui_with_layout(
+                        vec2(122., 40.),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.add_enabled_ui(self.enabled, |ui| {
+                                let unit = label("мин", "min");
+                                let names = INTERVALS.map(|m| format!("{m} {unit}"));
+                                let mut index = self.index();
+                                dropdown::list_picker(ui, "idle-minutes", &names, &mut index);
+                                self.minutes = INTERVALS[index];
+                            });
+                        },
+                    );
+                });
+            },
+        );
+    }
+}
+
 const SCENES: [(&str, &str); 9] = [
     ("Маршруты", "Routes"),
     ("Пульс", "Pulse"),
@@ -94,6 +166,9 @@ impl Desktop {
             });
         });
         divider(ui);
+        let previous = self.appearance.idle_return;
+        self.appearance.idle_return.show(ui);
+        ui.add_space(4.);
         ui.strong(label("Тема", "Theme"));
         ui.horizontal(|ui| {
             for value in [false, true] {
@@ -156,7 +231,7 @@ impl Desktop {
         ui.strong(label("Фон главного экрана", "Home background"));
         let size = vec2(
             (width - 16.) / 3.,
-            (ui.ctx().screen_rect().height() * 0.16).clamp(82., 136.),
+            ((ui.ctx().screen_rect().height() - 330.) / 3.).clamp(64., 136.),
         );
         for (row, scenes) in SCENES.chunks(3).enumerate() {
             ui.horizontal(|ui| {
@@ -190,7 +265,10 @@ impl Desktop {
                 }
             });
         }
-        if light != self.appearance.light || scene != self.appearance.scene {
+        if previous != self.appearance.idle_return
+            || light != self.appearance.light
+            || scene != self.appearance.scene
+        {
             self.appearance.scene = scene;
             if self.appearance.light != light {
                 self.appearance.light = light;
@@ -266,6 +344,13 @@ fn thumbnail(ui: &Ui, area: Rect, i: usize, time: f32) {
 mod tests {
     use super::*;
     #[test]
+    fn legacy_settings_keep_the_five_minute_timeout() {
+        let old: Appearance = serde_json::from_str(r#"{"scene":4}"#).unwrap();
+        assert!(old.idle_return.enabled);
+        assert_eq!(old.idle_return.timeout(), Duration::from_secs(300));
+    }
+
+    #[test]
     fn settings_gallery_applies_and_restores_appearance() {
         let ctx = egui::Context::default();
         let mut d = super::super::tests::layout_fixture(&ctx);
@@ -317,14 +402,40 @@ mod tests {
         assert_eq!(d.tools.page, PAGE);
         let settings = draw(&mut d, vec![]);
         assert!(center(&settings, version).is_some());
+        click(&mut d, "5 мин");
+        let menu = draw(&mut d, vec![]);
+        for minutes in INTERVALS {
+            let item = format!("{minutes} мин");
+            assert!(menu.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.job.text == item && s.clip_rect.contains_rect(Rect::from_min_size(t.pos, t.galley.size())))),
+                "clipped timeout: {item}");
+        }
+        click(&mut d, "15 мин");
+        assert_eq!(d.appearance.idle_return.minutes, 15);
         click(&mut d, "Светлая");
         assert!(d.appearance.light);
         for (i, (title, _)) in SCENES.iter().enumerate() {
             click(&mut d, title);
             assert_eq!(d.appearance.scene, i);
         }
+        let switch = pos2(665., center(&draw(&mut d, vec![]), "15 мин").unwrap().y);
+        draw(&mut d, vec![egui::Event::PointerMoved(switch)]);
+        for pressed in [true, false] {
+            draw(
+                &mut d,
+                vec![egui::Event::PointerButton {
+                    pos: switch,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }],
+            );
+        }
+        assert!(!d.appearance.idle_return.enabled);
         let mut reopened = Desktop::new(&egui::Context::default(), d.client).unwrap();
         reopened.start_home();
+        assert!(!reopened.appearance.idle_return.enabled);
+        assert_eq!(reopened.appearance.idle_return.minutes, 15);
         assert!(reopened.appearance.light && reopened.appearance.scene == 8);
         LIGHT.set(false);
     }

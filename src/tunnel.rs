@@ -92,6 +92,7 @@ pub fn system_program(relative_path: &str) -> Result<PathBuf, String> {
 }
 
 pub struct Tunnel {
+    relay: Option<crate::socks_meter::Relay>,
     process: Child,
     _job: TunnelJob,
     diagnostics: fs::File,
@@ -115,10 +116,17 @@ impl Tunnel {
     ) -> Result<Self, String> {
         let netstat = system_program("netstat.exe")?;
         let endpoint = SocketAddrV4::new(Ipv4Addr::LOCALHOST, profile.socks_port);
-        drop(
-            TcpListener::bind(endpoint)
-                .map_err(|error| format!("Cannot use local address {endpoint}: {error}"))?,
-        );
+        let relay = if address.is_none() {
+            Some(crate::socks_meter::Relay::bind(profile.socks_port)?)
+        } else {
+            // Per-app routing verifies the SSH listener directly and meters the TUN.
+            drop(
+                TcpListener::bind(endpoint)
+                    .map_err(|error| format!("Cannot use local address {endpoint}: {error}"))?,
+            );
+            None
+        };
+        let backend = relay.as_ref().map_or(endpoint, |r| r.backend);
 
         let (mut command, diagnostics) = ssh_command(profile, password_auth, secret)?;
         let known_host = pin_host(&mut command, profile)?;
@@ -126,7 +134,7 @@ impl Tunnel {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .args(["-N", "-o", "ExitOnForwardFailure=yes", "-D"])
-            .arg(endpoint.to_string());
+            .arg(backend.to_string());
         if let Some(address) = address {
             command.args([
                 "-4",
@@ -143,6 +151,7 @@ impl Tunnel {
             .spawn(&mut command)
             .map_err(|error| format!("Could not launch OpenSSH: {error}"))?;
         Ok(Self {
+            relay,
             process,
             _job: job,
             diagnostics,
@@ -337,6 +346,10 @@ impl Tunnel {
         self.endpoint
     }
 
+    pub(crate) fn traffic_bytes(&self) -> Option<[u64; 2]> {
+        Some(self.relay.as_ref()?.counts.bytes())
+    }
+
     pub fn is_ready(&self) -> bool {
         self.ready
     }
@@ -349,13 +362,20 @@ impl Tunnel {
             ));
         }
         if !self.ready && Instant::now() >= self.next_probe {
-            self.ready = owns_socks_listener(&self.netstat, self.endpoint, self.process.id())?;
+            let backend = self.relay.as_ref().map_or(self.endpoint, |r| r.backend);
+            if owns_socks_listener(&self.netstat, backend, self.process.id())? {
+                if let Some(relay) = &mut self.relay {
+                    relay.start()?;
+                }
+                self.ready = true;
+            }
             self.next_probe = Instant::now() + Duration::from_millis(500);
         }
         Ok(())
     }
 
     pub fn stop(&mut self) -> io::Result<()> {
+        self.relay.take();
         if self.process.try_wait()?.is_none() {
             if let Err(error) = self.process.kill() {
                 if self.process.try_wait()?.is_none() {

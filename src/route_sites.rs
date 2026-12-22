@@ -218,8 +218,7 @@ impl Picker {
                         .as_ref()
                         .filter(|h| self.selected.is_empty() && !self.items.contains_key(*h))
                     {
-                        if ui
-                            .selectable_label(false, format!("+  {host}   ·   DNS"))
+                        if dropdown::item(ui, &format!("+  {host}   ·   DNS"), None, false)
                             .clicked()
                         {
                             start = Some((host.clone(), false));

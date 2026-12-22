@@ -816,13 +816,13 @@ impl InviteUi {
                 .frame(crate::ui::dialog_frame())
                 .show(ctx, |ui| {
                     ui.set_width(350.0);
-                    crate::ui::dialog_title(ui, tr("Пароль SSH или фраза ключа"), "Пароль SSH");
+                    crate::ui::dialog_title(ui, tr("Подтвердите доступ к серверу"), "Пароль SSH");
                     ui.add_space(8.0);
                     crate::ui::field(
                         ui,
                         "Пароль SSH или фраза ключа",
                         &mut self.ssh_secret,
-                        "Если требуется",
+                        "",
                         true,
                     );
                     ui.add_space(8.0);

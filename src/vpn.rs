@@ -9,7 +9,7 @@ use std::net::{Ipv4Addr, ToSocketAddrs};
 use std::os::windows::process::CommandExt;
 
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -110,7 +110,14 @@ fn available_name(profile: &str, ip: Ipv4Addr, id: u128) -> Result<String, Strin
     Err("Имя сетевого адаптера уже используется.".into())
 }
 
+#[derive(Default)]
+struct Traffic {
+    received: AtomicU64,
+    sent: AtomicU64,
+}
+
 pub struct Vpn {
+    traffic: Arc<Traffic>,
     log: Log,
     child: Arc<Mutex<Option<Child>>>,
     cancelled: Arc<AtomicBool>,
@@ -121,6 +128,13 @@ pub struct Vpn {
 }
 
 impl Vpn {
+    pub(crate) fn traffic_bytes(&self) -> (u64, u64) {
+        (
+            self.traffic.received.load(Ordering::Relaxed),
+            self.traffic.sent.load(Ordering::Relaxed),
+        )
+    }
+
     pub fn start(
         config: crate::vpn_common::VpnConfig,
         adapters: AdapterCache,
@@ -144,6 +158,8 @@ impl Vpn {
         let child_for_worker = child.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = cancelled.clone();
+        let traffic = Arc::new(Traffic::default());
+        let worker_traffic = traffic.clone();
         let (tx, status) = mpsc::channel();
         let log = Log::new();
         let worker = thread::Builder::new()
@@ -252,7 +268,7 @@ impl Vpn {
                         trace.finish("ready");
                     }
                     let result = tx.send(Ok(Status::Ready)).map_err(|e| e.to_string())
-                        .and_then(|()| forward(&mut network, stdin, &frames_rx, &worker_cancelled));
+                        .and_then(|()| forward(&mut network, stdin, &frames_rx, &worker_cancelled, &worker_traffic));
                     let graceful = if result.is_ok() && worker_cancelled.load(Ordering::Acquire) {
                         log.step("wait_for_server_exit", || wait_for_ssh_exit(&child_for_worker, &frames_rx)).map_err(|error| error.to_string())
                     } else {
@@ -281,6 +297,7 @@ impl Vpn {
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            traffic,
             log,
             child,
             cancelled,
@@ -436,6 +453,7 @@ fn forward(
     mut stdin: ChildStdin,
     frames: &mpsc::Receiver<io::Result<Vec<u8>>>,
     cancelled: &AtomicBool,
+    traffic: &Traffic,
 ) -> Result<(), String> {
     while !cancelled.load(Ordering::Acquire) {
         let mut busy = false;
@@ -447,6 +465,9 @@ fn forward(
                         Network::Local(network) => network.inject(&data),
                         Network::Service(network) => network.inject(&data)?,
                     }
+                    traffic
+                        .received
+                        .fetch_add(data.len() as u64, Ordering::Relaxed);
                     busy = true;
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -464,6 +485,7 @@ fn forward(
                     .write_all(&(data.len() as u16).to_be_bytes())
                     .and_then(|()| stdin.write_all(&data))
                     .map_err(|e| e.to_string())?;
+                traffic.sent.fetch_add(data.len() as u64, Ordering::Relaxed);
             }
             busy = true;
         }

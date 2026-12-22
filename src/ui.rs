@@ -67,6 +67,7 @@ pub(crate) fn error_color() -> Color32 {
 }
 
 mod dashboard;
+mod dropdown;
 mod editor;
 mod files;
 mod home;
@@ -321,6 +322,7 @@ enum UpdateJob {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Appearance {
+    idle_return: settings::IdleReturn,
     scene: usize,
     light: bool,
     english: bool,
@@ -788,6 +790,7 @@ impl Desktop {
         if self.latency.running() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
+        self.idle_home(ctx);
         let mut notice_bounds = ctx.screen_rect();
         egui::CentralPanel::default()
             .frame(rounded(card(), 0, 0))

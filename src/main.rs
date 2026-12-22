@@ -29,6 +29,7 @@ mod invites;
 mod openflux;
 mod profiles;
 mod ru_ranges;
+mod socks_meter;
 #[cfg(windows)]
 mod running_apps;
 #[cfg(windows)]

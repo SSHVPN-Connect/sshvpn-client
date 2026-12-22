@@ -863,7 +863,6 @@ impl Desktop {
                             self.server_view = None;
                             self.profile_tab = ProfileTab::Routing;
                         }
-                        self.access_panel.section(ui, &mut self.client);
                         return;
                     }
                     OpenFlux => {
@@ -884,7 +883,6 @@ impl Desktop {
                                 },
                             );
                         }
-                        self.access_panel.section(ui, &mut self.client);
                         return;
                     }
                     Awg => Mode::Awg,
@@ -940,7 +938,7 @@ impl Desktop {
         if !slots.is_empty() {
             let mut selected = 0;
             ui.add_enabled_ui(self.client.can_edit_profile(index), |ui| {
-                tools::list_picker(ui, "saved-methods", &items, &mut selected)
+                dropdown::list_picker(ui, "saved-methods", &items, &mut selected)
             });
             if selected > 0 {
                 self.select_method(index, slots[selected - 1]);
@@ -974,12 +972,15 @@ impl Desktop {
             "profile",
             self.client.profiles.selected.unwrap_or_default(),
             |ui| {
+                let viewport_bottom =
+                    viewport_bottom - server_access::Access::reserved_height(&self.client);
                 if let Some((i, owner)) = managed {
                     self.technology_panel(ui, i, owner, viewport_bottom);
                 } else {
                     self.server_view = None;
                     self.profile_body(ui, viewport_bottom, false);
                 }
+                self.access_panel.section(ui, &mut self.client);
             },
         );
         if let (Some(since), Some(active)) = (self.connected_since, &self.client.active_profile) {
@@ -1247,6 +1248,9 @@ impl Desktop {
                                         {
                                             self.client.editing = true;
                                         }
+                                        if standalone && !vless {
+                                            self.awg_server.share_profile(ui, &self.client.draft);
+                                        }
                                     });
                                 });
                                 ui.add_space(4.0);
@@ -1258,8 +1262,6 @@ impl Desktop {
                                         "Сервер AWG",
                                         &self.client.draft.connection.server,
                                     );
-                                    ui.add_space(4.);
-                                    self.awg_server.share_profile(ui, &self.client.draft);
                                 } else {
                                     if !invited {
                                         detail_row(
@@ -1323,7 +1325,6 @@ impl Desktop {
                                         ),
                                     );
                                 }
-                                self.access_panel.section(ui, &mut self.client);
                             }
                             ProfileTab::Users if awg_owner.is_some() => {
                                 let owner = awg_owner.as_ref().unwrap();
@@ -1404,6 +1405,9 @@ fn method_preview(ui: &mut Ui, mode: Mode, profile: Option<&crate::SavedProfile>
             ui.label(RichText::new(tr("Параметры профиля")).size(16.).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 compact_pill(ui, "Редактировать", 150., false);
+                if awg {
+                    awg_server::profile_share_button(ui);
+                }
             });
         });
         detail_row(
@@ -1415,18 +1419,11 @@ fn method_preview(ui: &mut Ui, mode: Mode, profile: Option<&crate::SavedProfile>
             },
             &profile.connection.server,
         );
-        right_actions(ui, |ui| {
-            compact_pill(
-                ui,
-                if awg {
-                    "Поделиться"
-                } else {
-                    "Проверить VLESS"
-                },
-                172.,
-                false,
-            );
-        });
+        if !awg {
+            right_actions(ui, |ui| {
+                compact_pill(ui, "Проверить VLESS", 172., false);
+            });
+        }
         detail_row(
             ui,
             "Маршрутизация",

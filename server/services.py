@@ -146,13 +146,19 @@ def update(obj):
 
 
 def change(target, action):
-    if action not in ("start", "stop", "update", "remove"):
+    if action not in ("start", "stop", "restart", "update", "remove"):
         raise ValueError("Unknown operation")
-    if target == "flux":
+    if target == "flux" and action != "restart":
         return flux_action(action)
     for row, obj in containers():
-        if target != row["id"] or not row["managed"]:
+        if target != row["id"]:
             continue
+        # External Amnezia containers keep their original image, mounts and entrypoint.
+        if not row["managed"]:
+            if obj["Name"] not in ("/" + awg.AWG, "/" + awg.LEGACY) or action == "update":
+                raise ValueError("Unsupported external service operation")
+        if action == "restart" and (row["managed"] or not row["running"]):
+            raise ValueError("Restart requires a running external AWG container")
         if action == "update":
             return update(obj)
         if action == "remove":

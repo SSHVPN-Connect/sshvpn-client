@@ -15,14 +15,28 @@ else:
 
 
 class ServiceTests(unittest.TestCase):
-    def test_external_awg_is_read_only(self):
-        obj = {"Name": "/amnezia-awg2", "Id": "foreign", "Config": {},
-               "State": {"Running": True}}
-        with patch.object(svc, "docker", side_effect=["amnezia-awg2", json.dumps([obj])]) as docker, \
-                patch.object(svc.shutil, "which", return_value="docker"):
-            with self.assertRaises(ValueError):
-                svc.change("foreign", "remove")
-            self.assertEqual(docker.call_count, 2)
+    def test_external_awg_lifecycle(self):
+        for name in (svc.awg.AWG, svc.awg.LEGACY):
+            for action in ("start", "stop", "restart", "remove"):
+                with self.subTest(name=name, action=action):
+                    obj = {"Name": "/" + name, "Id": "foreign", "Config": {},
+                           "State": {"Running": action != "start"}}
+                    with patch.object(svc, "docker", side_effect=[name, json.dumps([obj]), ""]) as docker, \
+                            patch.object(svc.shutil, "which", return_value="docker"):
+                        self.assertTrue(svc.change("foreign", action))
+                        expected = ("rm", "-f", "foreign") if action == "remove" else (action, "foreign")
+                        self.assertEqual(docker.call_args.args, expected)
+                        self.assertEqual(docker.call_count, 3)
+
+    def test_external_awg_rejects_upgrade_stale_id_and_stopped_restart(self):
+        for name in (svc.awg.AWG, svc.awg.LEGACY):
+            obj = {"Name": "/" + name, "Id": "current", "Config": {}, "State": {"Running": False}}
+            for target, verb in [("current", "update"), ("old", "remove"), ("current", "restart")]:
+                with patch.object(svc, "docker", side_effect=[name, json.dumps([obj])]) as docker, \
+                        patch.object(svc.shutil, "which", return_value="docker"):
+                    with self.assertRaises(ValueError):
+                        svc.change(target, verb)
+                    self.assertEqual(docker.call_count, 2)
 
     def test_vless_owner_must_match(self):
         with tempfile.TemporaryDirectory() as work, patch.object(svc.vless, "ROOT", Path(work)), \

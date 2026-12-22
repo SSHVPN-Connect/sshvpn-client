@@ -303,3 +303,100 @@ fn home_uses_last_then_explicit_selection_without_autoconnect() {
     assert_eq!(d.client.profiles.selected, Some(1));
     assert!(d.client.tunnel.is_none());
 }
+
+fn idle_frame(
+    ctx: &egui::Context,
+    d: &mut Desktop,
+    time: f64,
+    events: Vec<egui::Event>,
+) -> egui::FullOutput {
+    ctx.run(
+        egui::RawInput {
+            time: Some(time),
+            events,
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+            ..Default::default()
+        },
+        |ctx| d.paint(ctx),
+    )
+}
+
+#[test]
+fn idle_return_uses_root_slide_and_resets_on_input() {
+    let ctx = egui::Context::default();
+    let mut d = super::super::tests::layout_fixture(&ctx);
+    d.start_home();
+    d.home.visible = false;
+    d.animate_connection = true;
+    let selected = d.client.profiles.selected;
+    idle_frame(&ctx, &mut d, 0., vec![]);
+    idle_frame(
+        &ctx,
+        &mut d,
+        299.,
+        vec![egui::Event::PointerMoved(pos2(1., 1.))],
+    );
+    idle_frame(&ctx, &mut d, 301., vec![]);
+    assert!(!d.home.visible);
+    idle_frame(&ctx, &mut d, 598., vec![egui::Event::Text("x".into())]);
+    idle_frame(&ctx, &mut d, 897.99, vec![]);
+    assert!(!d.home.visible);
+    let frame = idle_frame(&ctx, &mut d, 898., vec![]);
+    assert!(d.home.visible);
+    assert_eq!(selected, d.client.profiles.selected);
+    let has_sidebar = |f: &egui::FullOutput| {
+        f.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text=="Профили"))
+    };
+    assert!(has_sidebar(&frame));
+    assert!(!has_sidebar(&idle_frame(&ctx, &mut d, 899., vec![])));
+}
+
+#[test]
+fn idle_return_waits_for_edits_and_restarts_after_closing() {
+    let ctx = egui::Context::default();
+    let mut d = super::super::tests::layout_fixture(&ctx);
+    d.start_home();
+    d.home.visible = false;
+    idle_frame(&ctx, &mut d, 0., vec![]);
+    d.new_profile();
+    idle_frame(&ctx, &mut d, 301., vec![]);
+    assert!(!d.home.visible);
+    d.new_profile_editor = None;
+    // Allow egui to retire the previous modal layer before editing routes.
+    idle_frame(&ctx, &mut d, 301.1, vec![]);
+    idle_frame(&ctx, &mut d, 301.2, vec![]);
+    d.profile_tab = ProfileTab::Routing;
+    let mut routes = d.client.draft.ipv4_routing.clone();
+    routes.split = !routes.split;
+    d.routing = Some(routes.clone());
+    idle_frame(&ctx, &mut d, 602., vec![]);
+    assert!(!d.home.visible);
+    assert!(d.routing.as_ref() == Some(&routes));
+    d.discard_routing();
+    idle_frame(&ctx, &mut d, 603., vec![]);
+    idle_frame(&ctx, &mut d, 902., vec![]);
+    assert!(!d.home.visible);
+    idle_frame(&ctx, &mut d, 903., vec![]);
+    assert!(d.home.visible);
+}
+
+#[test]
+fn idle_return_can_be_disabled_and_reenabled_with_a_custom_interval() {
+    let ctx = egui::Context::default();
+    let mut d = super::super::tests::layout_fixture(&ctx);
+    d.start_home();
+    d.home.visible = false;
+    idle_frame(&ctx, &mut d, 0., vec![]);
+    d.appearance.idle_return.enabled = false;
+    idle_frame(&ctx, &mut d, 3600., vec![]);
+    assert!(!d.home.visible);
+    d.appearance.idle_return.enabled = true;
+    d.appearance.idle_return.minutes = 1;
+    idle_frame(&ctx, &mut d, 3601., vec![]);
+    idle_frame(&ctx, &mut d, 3660.9, vec![]);
+    assert!(!d.home.visible);
+    idle_frame(&ctx, &mut d, 3661., vec![]);
+    assert!(d.home.visible);
+}

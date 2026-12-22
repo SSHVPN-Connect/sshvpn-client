@@ -3,6 +3,7 @@ use crate::profiles::PreferredMethod;
 use dashboard::Technology;
 mod artwork;
 mod picker;
+mod traffic;
 pub(super) use artwork::scenery;
 use artwork::{power, PowerState};
 use picker::Picker;
@@ -20,7 +21,7 @@ fn switch_dialog(ctx: &egui::Context, title: &str, from: &str, to: &str) -> Opti
         .show(ctx, |ui| {
             ui.set_width(398.);
             ui.spacing_mut().item_spacing.y = 0.;
-            ui.heading(RichText::new(title).size(20.).strong());
+            dialog_title(ui, title, "Подключение");
             ui.add_space(8.);
             ui.colored_label(
                 muted(),
@@ -95,9 +96,11 @@ fn switch_dialog(ctx: &egui::Context, title: &str, from: &str, to: &str) -> Opti
 
 #[derive(Default)]
 pub(super) struct Home {
+    traffic: traffic::Meter,
     pub(super) enabled: bool,
     pub(super) visible: bool,
     resume: bool,
+    idle_since: Option<f64>,
     time: f32,
     demo: Option<Demo>,
     search: String,
@@ -267,13 +270,74 @@ impl Desktop {
         };
     }
 
+    pub(super) fn idle_home(&mut self, ctx: &egui::Context) {
+        let idle = self.appearance.idle_return;
+        if !idle.enabled
+            || !self.home.enabled
+            || self.home.visible
+            || self.closing
+            || self.new_profile_editor.is_some()
+            || self.client.editing
+            || self.client.confirming_delete
+            || self.available_update.is_some()
+            || self.routing_dirty()
+            || self.client.dirty()
+            || self.site_picker.is_open()
+            || ctx.memory(|m| m.top_modal_layer().is_some() || m.any_popup_open())
+        {
+            self.home.idle_since = None;
+            return;
+        }
+
+        // Raw mouse motion can originate outside the window. Only count local input.
+        let (now, active) = ctx.input(|i| {
+            use egui::Event::*;
+            (
+                i.time,
+                i.pointer.any_down()
+                    || !i.raw.dropped_files.is_empty()
+                    || i.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            PointerMoved(_)
+                                | PointerButton { .. }
+                                | MouseWheel { .. }
+                                | Touch { .. }
+                                | Zoom(_)
+                                | Key { .. }
+                                | Text(_)
+                                | Ime(_)
+                                | Paste(_)
+                                | Cut
+                                | Copy
+                        )
+                    }),
+            )
+        });
+        let since = self.home.idle_since.get_or_insert(now);
+        if active {
+            *since = now;
+        }
+        let remaining = idle.timeout().as_secs_f64() - (now - *since);
+        if remaining > 0. {
+            ctx.request_repaint_after(Duration::from_secs_f64(remaining));
+        } else {
+            self.show_home();
+        }
+    }
+
+    fn show_home(&mut self) {
+        self.home.idle_since = None;
+        self.home.resume = false;
+        self.home.visible = true;
+    }
+
     pub(super) fn back_to_home(&mut self, ui: &mut Ui) {
         let (r, b) = toolbar_button(ui, "Назад");
         paint_action_icon(ui, r.center(), "Назад", text_color());
         if b.on_hover_text(local("На главный экран", "Home")).clicked() {
             self.discard_routing();
-            self.home.resume = false;
-            self.home.visible = true;
+            self.show_home();
         }
     }
 
@@ -500,6 +564,18 @@ impl Desktop {
             tr("Не подключено")
         };
         let status_pos = center - vec2(0., radius + 50.);
+        if ready && !busy {
+            let rates = if demo.is_some() {
+                Some([12_500_000., 320_000.])
+            } else {
+                self.home
+                    .traffic
+                    .sample(&self.client, self.connected_since, ui.ctx())
+            };
+            traffic::paint(ui, status_pos - vec2(0., 26.), rates);
+        } else {
+            self.home.traffic = Default::default();
+        }
         let status = if demo.is_some() {
             format!("{} · {status}", local("Демо", "Demo"))
         } else {

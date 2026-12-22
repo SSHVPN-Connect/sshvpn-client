@@ -122,7 +122,14 @@ pub(crate) fn animated_modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
     let area = egui::Modal::default_area(id)
         .fade_in(motion)
         .anchor(egui::Align2::CENTER_CENTER, vec2(0., 10. * (1. - progress)));
-    egui::Modal::new(id).area(area)
+    egui::Modal::new(id)
+        .area(area)
+        .backdrop_color(Color32::from_rgba_unmultiplied(
+            5,
+            14,
+            23,
+            if LIGHT.get() { 96 } else { 162 },
+        ))
 }
 
 // Nested screens share one copy of the main layer. Popups and notifications
@@ -384,7 +391,8 @@ pub(crate) fn surface(fill: Color32, radius: u8, padding: i8) -> Frame {
 }
 
 pub(crate) fn dialog_title(ui: &mut Ui, title: &str, icon: &str) {
-    let tint = if icon == "Удалить" {
+    let tint = if matches!(icon, "Удалить" | "Отозвать" | "Остановить узел")
+    {
         error_color()
     } else {
         accent()
@@ -733,6 +741,37 @@ pub(super) fn tunnel_switch_width(ui: &Ui) -> f32 {
     ) + 12.
         + 39.
         + 12.
+}
+
+pub(super) fn setting_switch(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.clicked() {
+        *value = !*value;
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *value, label)
+    });
+    let active = *value;
+    let t = animated_flag(ui, response.id.with("setting"), active, 0.2);
+    let track = mix(row(), accent_fill(), t);
+    let knob = mix(muted(), palette(0x0c1218, 0x243609), t);
+    let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11., t);
+    let outline = if response.has_focus() || response.hovered() {
+        accent()
+    } else {
+        border()
+    };
+    ui.painter().rect_filled(rect, 11.0, track);
+    ui.painter().rect_stroke(
+        rect,
+        11.0,
+        Stroke::new(1.0_f32, outline),
+        StrokeKind::Inside,
+    );
+    ui.painter()
+        .circle_filled(pos2(x, rect.center().y), 7.0, knob);
+    response.clicked()
 }
 
 pub(super) fn tunnel_switch(ui: &mut Ui, enabled: bool, pending: bool) -> Response {

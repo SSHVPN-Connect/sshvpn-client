@@ -252,6 +252,7 @@ pub(crate) fn run(
 }
 
 pub(crate) struct Tunnel {
+    pub(crate) counts: Option<crate::socks_meter::Counts>,
     worker: Option<JoinHandle<Result<(), String>>>,
     cancel: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
@@ -265,10 +266,13 @@ impl Tunnel {
         let ready = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
         let up = ready.clone();
+        let relay = port.map(crate::socks_meter::Relay::bind).transpose()?;
+        let counts = relay.as_ref().map(|r| r.counts.clone());
         let worker = thread::spawn(move || {
-            if port.is_some() {
-                return run(config, port, |active| {
+            if let Some(mut relay) = relay {
+                return run(config, Some(relay.backend.port()), |active| {
                     if active {
+                        relay.start()?;
                         up.store(true, Ordering::Release)
                     }
                     Ok(!stop.load(Ordering::Acquire))
@@ -284,6 +288,7 @@ impl Tunnel {
             channel.stop()
         });
         Ok(Self {
+            counts,
             worker: Some(worker),
             ready,
             cancel,
