@@ -337,17 +337,25 @@ fn prepare_with(
             .subscription
             .as_ref()
             .and_then(|s| s.nodes.get(s.selected));
-        let index = old
-            .and_then(|n| {
-                nodes
-                    .iter()
-                    .position(|v| v == n)
-                    .or_else(|| {
-                        nodes.iter().position(|v| {
-                            !n.endpoint.starts_with("JSON · ") && v.endpoint == n.endpoint
+        // Nodes can share a display name and endpoint but use different credentials.
+        let exact = old.and_then(|_| {
+            let secret = credentials::decrypt(p.encrypted_secret.as_ref()?).ok()?;
+            let previous = selected_link(&p, secret).ok()?;
+            links.iter().position(|link| link == &previous)
+        });
+        let index = exact
+            .or_else(|| {
+                old.and_then(|n| {
+                    nodes
+                        .iter()
+                        .position(|v| v == n)
+                        .or_else(|| {
+                            nodes.iter().position(|v| {
+                                !n.endpoint.starts_with("JSON · ") && v.endpoint == n.endpoint
+                            })
                         })
-                    })
-                    .or_else(|| nodes.iter().position(|v| v.name == n.name))
+                        .or_else(|| nodes.iter().position(|v| v.name == n.name))
+                })
             })
             .unwrap_or(0);
         let source = credentials::encrypt(text).map_err(|_| FETCH)?;

@@ -16,7 +16,10 @@ $version = [regex]::Match([IO.File]::ReadAllText($manifest), '(?m)^version\s*=\s
 if (!$version) { throw 'Could not read the application version from Cargo.toml.' }
 
 New-Item -ItemType Directory -Path $release -Force | Out-Null
-if (!$DependencyDir) { $DependencyDir = $release }
+if (!$DependencyDir) {
+    $cache = Join-Path $root '.rust-build\release-deps'
+    $DependencyDir = if (Test-Path -LiteralPath $cache -PathType Container) { $cache } else { $release }
+}
 if (!$CargoTargetDir) { $CargoTargetDir = $target }
 $DependencyDir = (Resolve-Path -LiteralPath $DependencyDir).Path
 $CargoTargetDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CargoTargetDir)
@@ -46,6 +49,14 @@ if ($DependencyDir -ne $release) {
 }
 
 # OpenFlux is distributed as a separate, unmodified executable.
+if ($DependencyDir -ne $release) {
+    foreach ($name in 'openflux.exe','OPENFLUX-COPYRIGHT.txt','OPENFLUX-LICENSE.txt','OPENFLUX-NOTICE.txt') {
+        $cached = Join-Path $DependencyDir $name
+        if (Test-Path -LiteralPath $cached -PathType Leaf) {
+            Copy-Item -LiteralPath $cached -Destination $release -Force
+        }
+    }
+}
 & (Join-Path $PSScriptRoot 'openflux.ps1') -Destination $release
 
 # Official Xray-core release, pinned to the Apple Silicon client version.

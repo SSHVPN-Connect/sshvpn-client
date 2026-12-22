@@ -10,10 +10,7 @@ impl Desktop {
             if self.latency.running() {
                 let (rect, _) = ui.allocate_exact_size(vec2(160., 36.), Sense::hover());
                 ui.painter().rect_filled(rect, 10, row());
-                egui::Spinner::new().color(accent()).paint_at(
-                    ui,
-                    Rect::from_center_size(rect.left_center() + vec2(18., 0.), vec2(17., 17.)),
-                );
+                activity_icon(ui,rect.left_center()+vec2(18.,0.));
                 let label = format!(
                     "{} {}/{}",
                     tr("Проверка"),

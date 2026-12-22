@@ -1286,6 +1286,7 @@ fn dashboard_and_editor_paint_the_figma_assets() {
         );
     }
     let toast = &desktop.toasts[0];
+    assert_eq!(toast.message, "Ошибка SSH.");
     assert_eq!(toast.offset(toast.entered, TOAST_MOTION), 1.0);
     assert_eq!(
         toast.offset(toast.entered + TOAST_MOTION / 2, TOAST_MOTION),
@@ -1298,13 +1299,22 @@ fn dashboard_and_editor_paint_the_figma_assets() {
     desktop.toasts[0].expires = Instant::now() - TOAST_MOTION;
     let _ = ctx.run(input(), |ctx| desktop.paint(ctx));
     assert_eq!(desktop.toasts.len(), 1);
-    assert_eq!(desktop.toasts[0].message, "Ошибка SSH.");
+    assert_eq!(desktop.toasts[0].message, "Сохранено.");
     assert_eq!(
         localized_notice("Cannot use local address 127.0.0.1".into()),
         "Недоступен локальный адрес 127.0.0.1"
     );
     desktop.update = Some(UpdateJob::Check {
         automatic: true,
+        worker: thread::spawn(|| Err("Нет сети".into())),
+    });
+    while desktop.update.is_some() {
+        desktop.poll_update(&ctx);
+        thread::yield_now();
+    }
+    assert!(!desktop.client.notices.iter().any(|(m, _)| m == "Нет сети"));
+    desktop.update = Some(UpdateJob::Check {
+        automatic: false,
         worker: thread::spawn(|| Err("Нет сети".into())),
     });
     while desktop.update.is_some() {
@@ -1361,7 +1371,8 @@ fn compact_notices_wait_for_a_visible_slot() {
         },
     );
     assert_eq!(desktop.toasts.len(), 1);
-    assert_eq!(desktop.client.notices[0].0, "B");
+    assert_eq!(desktop.toasts[0].message, "B");
+    assert_eq!(desktop.client.notices[0].0, "A");
     assert_eq!(desktop.client.notices[1].0, "C");
 }
 
@@ -1472,7 +1483,7 @@ fn notices_do_not_shift_or_block_profile_controls() {
         let before = draw(&mut d, vec![]);
         d.client.notices = vec![
             ("First\nline two\nline three".into(), false),
-            ("Second notification for this profile".into(), true),
+            ("Second notification for this profile".into(), false),
         ];
         draw(&mut d, vec![]);
         let after = draw(&mut d, vec![]);
@@ -2292,4 +2303,162 @@ fn intermediate_slides_ignore_clicks_without_dimming() {
         }
     }
     assert!(!clicked);
+}
+
+#[test]
+fn manual_update_has_immediate_feedback_but_automatic_check_is_silent() {
+    let ctx = egui::Context::default();
+    let mut desktop = layout_fixture(&ctx);
+    for automatic in [false, true] {
+        desktop.update_feedback = None;
+        desktop.update = Some(UpdateJob::Check {
+            automatic,
+            worker: thread::spawn(|| Ok(None)),
+        });
+        while desktop.update.is_some() {
+            desktop.poll_update(&ctx);
+            thread::yield_now();
+        }
+        assert_eq!(
+            desktop.update_feedback.map(|v| v.1),
+            (!automatic).then_some(true)
+        );
+    }
+}
+
+#[test]
+fn new_error_preempts_success_and_keeps_other_messages_queued() {
+    let ctx = egui::Context::default();
+    let mut d = layout_fixture(&ctx);
+    let show = |d: &mut Desktop| {
+        let _ = ctx.run(Default::default(), |ctx| {
+            d.show_toasts(ctx, ctx.screen_rect())
+        });
+    };
+    d.client.notices.push(("Saved".into(), false));
+    show(&mut d);
+    d.client.notices.extend([
+        ("Next".into(), false),
+        ("Offline".into(), true),
+        ("Offline".into(), true),
+    ]);
+    show(&mut d);
+    assert_eq!(d.toasts.len(), 1);
+    assert_eq!(d.toasts[0].message, "Offline");
+    assert_eq!(d.client.notices, vec![("Next".into(), false)]);
+}
+
+#[test]
+fn logo_returns_to_connection_without_connecting() {
+    for (x, active) in [(40., true), (56., false)] {
+        let ctx = egui::Context::default();
+        let mut d = layout_fixture(&ctx);
+        let dir = tempfile::tempdir().unwrap();
+        d.client.directory = Ok(dir.path().into());
+        let mut other = d.client.draft.clone();
+        other.name = "Other".into();
+        other.connection.server = "other.example.org".into();
+        d.client.profiles.entries.push(other.clone());
+        d.appearance.last_id = None;
+        d.appearance.last = Some((other.name.clone(), other.connection.server.clone()));
+        if active {
+            d.client.active_profile =
+                Some(crate::client::ActiveProfile::new(&d.client.draft, Some(0)));
+        }
+        d.profile_tab = ProfileTab::Routing;
+        d.tools.page = 1;
+        d.profile_search = "hidden".into();
+        let pos = pos2(x, 31.);
+        for events in [
+            vec![],
+            vec![egui::Event::PointerMoved(pos)],
+            vec![true, false]
+                .into_iter()
+                .map(|pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                })
+                .collect(),
+        ] {
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        d.appbar(ui);
+                    });
+                },
+            );
+        }
+        assert_eq!(d.tools.page, 0);
+        assert!(d.profile_search.is_empty());
+        assert!(d.profile_tab == ProfileTab::Connection);
+        assert_eq!(d.client.profiles.selected, Some(if active { 0 } else { 1 }));
+        assert!(d.client.tunnel.is_none() && d.pending_switch.is_none());
+    }
+}
+
+#[test]
+fn connection_labels_clear_the_switch_in_both_languages() {
+    let ctx = egui::Context::default();
+    let _desktop = layout_fixture(&ctx);
+    for english in [false, true] {
+        ENGLISH.set(english);
+        let mut previous_width = None;
+        for (enabled, pending) in [(false, false), (true, true), (true, false)] {
+            let output = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let width = tunnel_switch(ui, enabled, pending).rect.width();
+                    assert_eq!(*previous_width.get_or_insert(width), width);
+                });
+            });
+            let label = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.pos.x + t.galley.size().x),
+                    _ => None,
+                })
+                .unwrap();
+            let track = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.rect.size() == vec2(39., 22.) => Some(r.rect.left()),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(track - label >= 11., "gap = {}", track - label);
+        }
+    }
+    ENGLISH.set(false);
+}
+
+#[test]
+fn switch_waits_for_ready_and_reverses_without_motion() {
+    let ctx = egui::Context::default();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("motion-enabled"), false));
+    let draw = |enabled, pending| {
+        ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                tunnel_switch(ui, enabled, pending);
+            });
+        })
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Circle(c) if c.radius == 8. => Some(c.center.x),
+            _ => None,
+        })
+        .unwrap()
+    };
+    let off = draw(false, false);
+    let middle = draw(true, true);
+    let on = draw(true, false);
+    assert!(off < middle && middle < on);
+    assert_eq!(off, draw(false, false));
 }

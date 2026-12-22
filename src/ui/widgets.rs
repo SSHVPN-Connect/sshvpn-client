@@ -3,7 +3,7 @@ use super::*;
 pub(super) const ENTER_SECONDS: f64 = 0.28;
 const EXIT_SECONDS: f64 = 0.22;
 
-pub(super) fn motion_enabled(ctx: &egui::Context) -> bool {
+pub(crate) fn motion_enabled(ctx: &egui::Context) -> bool {
     ctx.data(|d| {
         d.get_temp::<bool>(egui::Id::new("motion-enabled"))
             .unwrap_or(true)
@@ -42,6 +42,14 @@ pub(super) fn finish_modals(ctx: &egui::Context) {
     let now = ctx.input(|i| i.time);
     let elapsed = now - *frame.closing_at.get_or_insert(now);
     if elapsed >= EXIT_SECONDS || !motion_enabled(ctx) {
+        if let Some(source) = ctx.data_mut(|d| {
+            d.remove_temp::<Option<egui::Id>>(frame.layer.id.with("return-focus"))
+                .flatten()
+        }) {
+            if ctx.read_response(source).is_some_and(|r| r.enabled()) {
+                ctx.memory_mut(|m| m.request_focus(source));
+            }
+        }
         return;
     }
     let t = (elapsed / EXIT_SECONDS) as f32;
@@ -90,9 +98,20 @@ pub(crate) fn animated_modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
         d.insert_temp(key, (pass, start));
         start
     });
+    if start == now {
+        ctx.data_mut(|d| {
+            if let Some((when, source)) =
+                d.get_temp::<(u64, egui::Id)>(egui::Id::new("last-control"))
+            {
+                if pass.saturating_sub(when) <= 1 {
+                    d.insert_temp(id.with("return-focus"), Some(source));
+                }
+            }
+        });
+    }
     let progress = enter_progress(ctx, now - start);
     let motion = motion_enabled(ctx);
-    if motion {
+    {
         ctx.data_mut(|d| {
             d.insert_temp(
                 egui::Id::new("modal-frame").with("live"),
@@ -288,7 +307,7 @@ pub(crate) fn screen_strip(
     if slide.outgoing.is_some() {
         body.set_clip_rect(viewport.intersect(viewport.translate(offset)));
     }
-    if preview_height > 0. && region != "profile-tab" {
+    if preview_height > 0. && !matches!(region, "profile-tab" | "routing-options") {
         body.set_min_height(preview_height.min(viewport.height().max(0.)));
     }
     draw(&mut body, None);
@@ -296,7 +315,7 @@ pub(crate) fn screen_strip(
     let mut layout = body.min_rect().translate(-offset);
     // Keep the card and its clip on the same timeline as the tab contents.
     // A reversal starts at the last displayed height, even mid-transition.
-    if region == "profile-tab" && slide.outgoing.is_some() {
+    if matches!(region, "profile-tab" | "routing-options") && slide.outgoing.is_some() {
         layout.set_height(egui::lerp(slide.source_height..=layout.height(), progress));
     }
     slide.height = layout.height();
@@ -413,14 +432,18 @@ impl Signal {
     }
 
     pub fn lamp(self, ui: &Ui, center: egui::Pos2) {
+        self.draw_lamp(ui, center, true);
+    }
+    fn draw_lamp(self, ui: &Ui, center: egui::Pos2, live: bool) {
         let color = self.color();
-        let pulse = if matches!(self, Self::Pending | Self::Online) && motion_enabled(ui.ctx()) {
-            ui.ctx().request_repaint_after(Duration::from_millis(40));
-            let rate = if self == Self::Pending { 6. } else { 2.7 };
-            0.5 + 0.5 * (ui.input(|i| i.time) as f32 * rate).cos()
-        } else {
-            0.
-        };
+        let pulse =
+            if live && matches!(self, Self::Pending | Self::Online) && motion_enabled(ui.ctx()) {
+                ui.ctx().request_repaint_after(Duration::from_millis(40));
+                let rate = if self == Self::Pending { 6. } else { 2.7 };
+                0.5 + 0.5 * (ui.input(|i| i.time) as f32 * rate).cos()
+            } else {
+                0.
+            };
         ui.painter().circle_filled(
             center,
             6. + 2. * pulse,
@@ -447,14 +470,15 @@ pub(crate) fn status_light(ui: &mut Ui, signal: Signal, label: &str) -> Response
         Sense::hover(),
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
+    let highlight = changed(ui, response.id.with("state"), label, 0.42);
     ui.painter().rect_filled(
         r,
         12,
         signal
             .color()
-            .gamma_multiply(if LIGHT.get() { 0.08 } else { 0.10 }),
+            .gamma_multiply((if LIGHT.get() { 0.08 } else { 0.10 }) + highlight * 0.17),
     );
-    signal.lamp(ui, r.left_center() + vec2(12., 0.));
+    signal.draw_lamp(ui, r.left_center() + vec2(12., 0.), false);
     ui.painter()
         .with_clip_rect(r.intersect(ui.clip_rect()))
         .text(
@@ -513,24 +537,14 @@ pub(crate) fn install_progress(ui: &mut Ui, job: &crate::invites::SetupProgress,
             ],
         ),
     };
-    let step = job.stage();
+    let step = job.stage().clamp(1, 5);
     let (ru, eng) = if step == 1 {
         ("Подключаемся по SSH", "Connecting via SSH")
     } else {
         steps[usize::from(step - 2)]
     };
     let secs = job.started.elapsed().as_secs();
-    if secs >= 45 {
-        ui.label(
-            RichText::new(if en {
-                "Still waiting for the server. You can continue working."
-            } else {
-                "Ждём ответ сервера. Можно продолжать работу."
-            })
-            .size(13.)
-            .color(muted()),
-        );
-    }
+    let waiting = secs >= 45;
     ui.ctx().request_repaint_after(Duration::from_millis(500));
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).size(16.).strong());
@@ -547,10 +561,19 @@ pub(crate) fn install_progress(ui: &mut Ui, job: &crate::invites::SetupProgress,
     let w = (r.width() - 16.) / 5.;
     for i in 0..5_u8 {
         let start = r.min + vec2(f32::from(i) * (w + 4.), 0.);
+        let completed = animated_flag(ui, ui.id().with(("install-step", i)), i + 1 < step, 0.16);
         let fill = if i + 1 < step {
-            accent_fill()
+            mix(accent_fill(), row(), 0.42 * (1. - completed))
         } else if i + 1 == step {
-            mix(accent_fill(), row(), 0.42)
+            {
+                let pulse = if motion_enabled(ui.ctx()) {
+                    ui.ctx().request_repaint_after(Duration::from_millis(33));
+                    (ui.input(|i| i.time) * std::f64::consts::TAU / 1.4).cos() as f32
+                } else {
+                    0.
+                };
+                mix(accent_fill(), row(), 0.42 + 0.16 * pulse)
+            }
         } else {
             border()
         };
@@ -559,7 +582,18 @@ pub(crate) fn install_progress(ui: &mut Ui, job: &crate::invites::SetupProgress,
     }
     ui.add_space(8.);
     ui.horizontal(|ui| {
-        status_light(ui, Signal::Pending, if en { eng } else { ru });
+        let label = if waiting {
+            if en {
+                "Waiting for server…"
+            } else {
+                "Ждём ответ сервера…"
+            }
+        } else if en {
+            eng
+        } else {
+            ru
+        };
+        status_light(ui, Signal::Pending, label).on_hover_text(if en { eng } else { ru });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.colored_label(
                 muted(),
@@ -590,7 +624,7 @@ pub(crate) fn badge(ui: &mut Ui, label: &str, active: bool) -> Response {
     )
 }
 
-pub(super) fn mix(from: Color32, to: Color32, factor: f32) -> Color32 {
+pub(crate) fn mix(from: Color32, to: Color32, factor: f32) -> Color32 {
     egui::lerp(egui::Rgba::from(from)..=egui::Rgba::from(to), factor).into()
 }
 
@@ -644,14 +678,49 @@ pub(crate) fn icon_button(ui: &mut Ui, label: &str, danger: bool) -> (Rect, Resp
     (rect, response.on_hover_text(tr(tip)))
 }
 
-pub(super) fn tunnel_switch(ui: &mut Ui, enabled: bool) -> Response {
-    let label = if enabled {
+pub(super) fn widest_label(ui: &Ui, font: &FontId, labels: &[&str]) -> f32 {
+    labels
+        .iter()
+        .map(|label| {
+            ui.painter()
+                .layout_no_wrap(tr(label).to_owned(), font.clone(), text_color())
+                .size()
+                .x
+        })
+        .fold(0., f32::max)
+        .ceil()
+}
+
+fn pending_label() -> &'static str {
+    if ENGLISH.get() {
+        "Connecting"
+    } else {
+        "Подключение"
+    }
+}
+
+pub(super) fn tunnel_switch_width(ui: &Ui) -> f32 {
+    // Both margins, the gap before the track, and the track itself.
+    12. + widest_label(
+        ui,
+        &FontId::proportional(14.),
+        &["Подключить", "Отключить", pending_label()],
+    ) + 12.
+        + 39.
+        + 12.
+}
+
+pub(super) fn tunnel_switch(ui: &mut Ui, enabled: bool, pending: bool) -> Response {
+    let label = if pending {
+        pending_label()
+    } else if enabled {
         "Отключить"
     } else {
         "Подключить"
     };
-    let wide = ui.available_width() >= 150.;
-    let width = if wide { 150. } else { 58. };
+    let full_width = tunnel_switch_width(ui);
+    let wide = ui.available_width() >= full_width;
+    let width = if wide { full_width } else { 58. };
     let (rect, response, hover) = control(ui, vec2(width, 40.), label);
     response.widget_info(|| {
         egui::WidgetInfo::selected(
@@ -677,33 +746,38 @@ pub(super) fn tunnel_switch(ui: &mut Ui, enabled: bool) -> Response {
             text_color(),
         );
     }
-    let track = Rect::from_center_size(rect.right_center() - vec2(29., 0.), vec2(39., 22.));
+    let center = if wide {
+        rect.right_center() - vec2(31.5, 0.)
+    } else {
+        rect.center()
+    };
+    let track = Rect::from_center_size(center, vec2(39., 22.));
+    let goal = if pending {
+        0.5
+    } else {
+        u8::from(enabled) as f32
+    };
+    let position = if motion_enabled(ui.ctx()) {
+        ui.ctx()
+            .animate_value_with_time(response.id.with("switch"), goal, 0.2)
+    } else {
+        goal
+    };
+    let fill = mix(hover_color(), accent_fill(), position);
     ui.painter().rect_filled(
         track,
         10,
-        if enabled {
-            accent_fill()
+        if pending {
+            Signal::Pending.color()
         } else {
-            hover_color()
+            fill
         },
     );
-    let position = if windows_allows_motion() {
-        ui.ctx()
-            .animate_bool_with_time(response.id.with("switch"), enabled, 0.22)
-    } else if enabled {
-        1.0
-    } else {
-        0.0
-    };
     let x = egui::lerp(track.left() + 11.0..=track.right() - 11.0, position);
     ui.painter().circle_filled(
         pos2(x, track.center().y),
         8.,
-        if enabled {
-            palette(0x1e320b, 0x243609)
-        } else {
-            muted()
-        },
+        mix(muted(), palette(0x1e320b, 0x243609), position),
     );
     response.on_hover_text(tr(label))
 }
@@ -816,6 +890,10 @@ pub(crate) fn control(ui: &mut Ui, size: egui::Vec2, label: &str) -> (Rect, Resp
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), tr(label))
     });
+    if response.clicked() {
+        let pass = ui.ctx().cumulative_pass_nr();
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("last-control"), (pass, response.id)));
+    }
     if response.has_focus() && ui.is_enabled() {
         ui.painter().rect_stroke(
             rect.expand(2.),
@@ -825,11 +903,15 @@ pub(crate) fn control(ui: &mut Ui, size: egui::Vec2, label: &str) -> (Rect, Resp
         );
     }
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hover = ui.ctx().animate_bool_with_time(
-        response.id,
-        response.hovered() && ui.is_enabled(),
-        HOVER_DURATION,
-    );
+    let hover = if motion_enabled(ui.ctx()) {
+        ui.ctx().animate_bool_with_time(
+            response.id,
+            response.hovered() && ui.is_enabled(),
+            HOVER_DURATION,
+        )
+    } else {
+        u8::from(response.hovered()) as f32
+    };
     (rect, response, hover)
 }
 
@@ -892,6 +974,17 @@ pub(super) fn draw_pill(ui: &mut Ui, label: &str, size: egui::Vec2, filled: bool
     } else {
         mix(Color32::TRANSPARENT, hover_color(), hover)
     };
+    let press = animated_flag(
+        ui,
+        response.id.with("down"),
+        response.is_pointer_button_down_on(),
+        0.07,
+    );
+    let fill = mix(
+        fill,
+        if filled { Color32::BLACK } else { text_color() },
+        0.12 * press,
+    );
     let border = if filled {
         Stroke::NONE
     } else {
@@ -903,7 +996,23 @@ pub(super) fn draw_pill(ui: &mut Ui, label: &str, size: egui::Vec2, filled: bool
     } else {
         text_color()
     };
-    paint_action_content(ui, rect, label, color);
+    let copied = matches!(
+        label,
+        "Копировать" | "Copy" | "Копировать ссылку" | "Copy link"
+    );
+    let done = if matches!(label, "Копировать ссылку" | "Copy link") {
+        egui::Id::new("flux-copied")
+    } else {
+        response.id.with("copied")
+    };
+    if copied && response.clicked() && matches!(label, "Копировать" | "Copy") {
+        mark_done(ui.ctx(), done);
+    }
+    if copied && showing_done(ui, done) {
+        paint_selection_label(ui, rect, "Готово", mint(), 0., 13.);
+    } else {
+        paint_action_content(ui, rect, label, color);
+    }
     response
 }
 
@@ -963,20 +1072,79 @@ pub(super) fn paint_selection_label(
     }
 }
 
+pub(crate) fn animated_flag(ui: &Ui, id: egui::Id, on: bool, duration: f32) -> f32 {
+    if motion_enabled(ui.ctx()) {
+        ui.ctx().animate_bool_with_time(id, on, duration)
+    } else {
+        u8::from(on) as f32
+    }
+}
+
+pub(crate) fn activity_icon(ui: &Ui, center: egui::Pos2) {
+    let angle = if motion_enabled(ui.ctx())
+        && ui.is_rect_visible(Rect::from_center_size(center, vec2(20., 20.)))
+    {
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+        (ui.input(|i| i.time).rem_euclid(0.9) / 0.9 * std::f64::consts::TAU) as f32
+    } else {
+        0.
+    };
+    icons::rotated(
+        ui,
+        center,
+        "Обновить список",
+        Signal::Pending.color(),
+        0.,
+        angle,
+    );
+}
+
+pub(crate) fn activity(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(18., 18.), Sense::hover());
+    activity_icon(ui, r.center());
+}
+
+pub(crate) fn busy_action(ui: &mut Ui, width: f32, label: &str) -> Response {
+    let (r, response) = ui.allocate_exact_size(vec2(width, 36.), Sense::hover());
+    ui.painter().rect_filled(r, 9, row());
+    activity_icon(ui, r.left_center() + vec2(17., 0.));
+    ui.painter().text(
+        r.left_center() + vec2(31., 0.),
+        Align2::LEFT_CENTER,
+        tr(label),
+        FontId::proportional(12.),
+        text_color(),
+    );
+    response
+}
+
+pub(crate) fn refresh_button(ui: &mut Ui, busy: bool) -> Response {
+    if !busy {
+        return refresh_icon(ui);
+    }
+    let (r, response) = ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
+    activity_icon(ui, r.center());
+    response.on_hover_text(if ENGLISH.get() {
+        "Refreshing…"
+    } else {
+        "Обновляем…"
+    })
+}
+
 pub(crate) fn refresh_icon(ui: &mut Ui) -> Response {
     let (rect, response) = toolbar_button(ui, "Обновить список");
     paint_action_icon(ui, rect.center(), "Обновить список", text_color());
     response
 }
 
-#[cfg(windows)]
-pub(super) fn paint_menu_arrow(ui: &Ui, rect: Rect) {
+pub(super) fn paint_menu_arrow(ui: &Ui, rect: Rect, openness: f32) {
+    let rotate = egui::emath::Rot2::from_angle(openness * std::f32::consts::PI);
     let arrow = rect.right_center() - vec2(12.0, 0.0);
     ui.painter().add(egui::Shape::line(
         vec![
-            arrow + vec2(-4.0, -2.0),
-            arrow + vec2(0.0, 2.0),
-            arrow + vec2(4.0, -2.0),
+            arrow + rotate * vec2(-4.0, -2.0),
+            arrow + rotate * vec2(0.0, 2.0),
+            arrow + rotate * vec2(4.0, -2.0),
         ],
         Stroke::new(1.35_f32, muted()),
     ));
@@ -1044,7 +1212,8 @@ pub(crate) fn form_action(ui: &mut Ui, label: &str, width: f32, primary: bool) -
 
 pub(crate) fn form_field(ui: &mut Ui, label: &str, edit: egui::TextEdit<'_>) {
     let caption = ui.label(RichText::new(tr(label)).size(13.).color(muted()));
-    text_input(ui, edit).labelled_by(caption.id);
+    let response = text_input(ui, edit).labelled_by(caption.id);
+    field_feedback(ui, label, &response);
 }
 
 pub(super) fn input_frame() -> Frame {

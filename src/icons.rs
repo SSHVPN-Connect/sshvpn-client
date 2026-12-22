@@ -23,8 +23,7 @@ pub(super) fn action_icon(label: &str) -> Option<Icon> {
             glyph!("server")
         }
         "Мои серверы" | "My servers" => glyph!("server-cog"),
-        "Добавить сервер" | "Add server" | "Новый профиль" =>
-        {
+        "Добавить сервер" | "Add server" | "Новый профиль" => {
             glyph!("plus")
         }
         "Редактировать" | "Редактировать профиль" => {
@@ -146,6 +145,17 @@ fn white_mask(size: [usize; 2], alpha: &[u8]) -> egui::ColorImage {
 }
 
 pub(super) fn paint(ui: &Ui, center: egui::Pos2, label: &str, tint: Color32, weight: f32) {
+    rotated(ui, center, label, tint, weight, 0.);
+}
+
+pub(super) fn rotated(
+    ui: &Ui,
+    center: egui::Pos2,
+    label: &str,
+    tint: Color32,
+    weight: f32,
+    angle: f32,
+) {
     let Some(icon) = action_icon(label) else {
         return;
     };
@@ -163,12 +173,16 @@ pub(super) fn paint(ui: &Ui, center: egui::Pos2, label: &str, tint: Color32, wei
             handle
         });
     let side = ICON_SIZE + weight.clamp(0., 1.);
-    ui.painter().image(
-        texture.id(),
+    let mut mesh = egui::Mesh::with_texture(texture.id());
+    mesh.add_rect_with_uv(
         Rect::from_center_size(center, vec2(side, side)),
         Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
         tint,
     );
+    if angle != 0. {
+        mesh.rotate(egui::emath::Rot2::from_angle(angle), center);
+    }
+    ui.painter().add(mesh);
 }
 
 #[test]

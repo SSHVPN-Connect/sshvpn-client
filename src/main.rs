@@ -203,6 +203,7 @@ fn main() -> eframe::Result {
             }
             #[cfg_attr(target_os = "macos", allow(unused_mut))]
             let mut desktop = ui::Desktop::new(&cc.egui_ctx, client)?;
+            desktop.start_home();
             #[cfg(windows)]
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
             #[cfg(windows)]

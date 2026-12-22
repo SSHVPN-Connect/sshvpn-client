@@ -224,6 +224,9 @@ impl Access {
                         .clicked()
                     {
                         let result = save_credentials(client, index, editor);
+                        if let Err(error) = &result {
+                            flag_invalid(ui, error);
+                        }
                         close = result.is_ok();
                         if close {
                             if let Some(i) = client

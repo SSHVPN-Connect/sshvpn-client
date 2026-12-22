@@ -11,7 +11,9 @@ pub enum Action {
 }
 
 pub struct Tray {
-    _icon: TrayIcon,
+    icon: TrayIcon,
+    pixels: Vec<u8>,
+    last: Option<(bool, bool, bool)>,
     events: mpsc::Receiver<Action>,
 }
 
@@ -39,7 +41,8 @@ impl Tray {
             ),
             &mut image.as_mut(),
         );
-        let icon = tray_icon::Icon::from_rgba(image.take(), 32, 32).map_err(|e| e.to_string())?;
+        let pixels = image.take();
+        let icon = tray_icon::Icon::from_rgba(pixels.clone(), 32, 32).map_err(|e| e.to_string())?;
         let menu = Menu::new();
         let show = MenuItem::new("Открыть SSH Tunnel", true, None);
         let quit = MenuItem::new("Выйти", true, None);
@@ -80,11 +83,44 @@ impl Tray {
             }
         }));
         Ok(Self {
-            _icon: icon,
+            icon,
+            pixels,
+            last: None,
             events: rx,
         })
     }
 
+    pub fn status(&mut self, ready: bool, busy: bool, english: bool) {
+        if self.last == Some((ready, busy, english)) {
+            return;
+        }
+        let (rgb, ru, en) = if busy {
+            ([255, 197, 107], "Переключение", "Switching")
+        } else if ready {
+            ([134, 231, 173], "Подключено", "Connected")
+        } else {
+            ([163, 180, 196], "Не подключено", "Disconnected")
+        };
+        let mut pixels = self.pixels.clone();
+        for y in 20..32_i32 {
+            for x in 20..32_i32 {
+                let r = (x - 26).pow(2) + (y - 26).pow(2);
+                if r <= 30 {
+                    let i = 4 * (32 * y + x) as usize;
+                    pixels[i..i + 3].copy_from_slice(if r <= 16 { &rgb } else { &[13, 23, 32] });
+                    pixels[i + 3] = 255;
+                }
+            }
+        }
+        if let Ok(icon) = tray_icon::Icon::from_rgba(pixels, 32, 32) {
+            let _ = self.icon.set_icon(Some(icon));
+        }
+        let _ = self.icon.set_tooltip(Some(format!(
+            "SSH Tunnel · {}",
+            if english { en } else { ru }
+        )));
+        self.last = Some((ready, busy, english));
+    }
     pub fn next(&self) -> Option<Action> {
         self.events.try_recv().ok()
     }
@@ -104,6 +140,18 @@ pub(crate) fn restore(hwnd: isize) {
         ShowWindowAsync(hwnd, command);
         SetForegroundWindow(hwnd);
     }
+}
+
+pub(crate) fn visible(window: &eframe::Frame) -> bool {
+    if let Ok(handle) = window.window_handle() {
+        if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+            return unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(handle.hwnd.get() as _)
+                    != 0
+            };
+        }
+    }
+    true
 }
 
 pub(crate) fn hide(window: &eframe::Frame) {

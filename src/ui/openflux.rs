@@ -111,7 +111,7 @@ pub(super) struct Panel {
     nodes: HashMap<String, Status>,
     job: Option<Job>,
     #[cfg(windows)]
-    socks: bool,
+    pub(super) socks: bool,
     confirm: Option<String>,
 
     document: String,
@@ -152,6 +152,7 @@ impl Panel {
                 if let Some(link) = node.link.take() {
                     if job.action == "copy" {
                         ctx.copy_text(link.clone());
+                        mark_done(ctx, egui::Id::new("flux-copied"));
                         client.report(
                             Ok(()),
                             Some(l("Ссылка OpenFlux скопирована", "OpenFlux link copied")),
@@ -197,10 +198,8 @@ impl Panel {
         }
     }
     #[cfg(windows)]
-    pub(super) fn profile_switch(&mut self, ui: &mut Ui, client: &mut Client, host: &str) {
-        let own =
-            matches!(&client.tunnel,Some(Connection::OpenFlux(t)) if same_server(&t.host,host));
-        let target = client.profiles.all().position(|p| {
+    pub(super) fn target(&self, client: &Client, host: &str) -> Option<usize> {
+        client.profiles.all().position(|p| {
             linked(p)
                 && same_server(&p.connection.server, host)
                 && p.openflux_secret.is_some()
@@ -208,14 +207,27 @@ impl Panel {
                     .nodes
                     .get(&p.connection.server)
                     .is_none_or(|n| n.state == "active")
-        });
+        })
+    }
+
+    #[cfg(windows)]
+    pub(super) fn profile_switch(&mut self, ui: &mut Ui, client: &mut Client, host: &str) {
+        let own =
+            matches!(&client.tunnel,Some(Connection::OpenFlux(t)) if same_server(&t.host,host));
+        let target = self.target(client, host);
         let enabled = own
             || (target.is_some()
                 && client.tunnel.is_none()
                 && client.disconnecting.is_none()
                 && self.job.is_none());
         if ui
-            .add_enabled_ui(enabled, |ui| tunnel_switch(ui, own))
+            .add_enabled_ui(enabled, |ui| {
+                tunnel_switch(
+                    ui,
+                    own,
+                    own && !client.tunnel.as_ref().is_some_and(Connection::is_ready),
+                )
+            })
             .inner
             .on_disabled_hover_text(if client.tunnel.is_some() {
                 l(
@@ -369,7 +381,17 @@ impl Panel {
                             },
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.add_enabled_ui(!busy, refresh_icon).inner.clicked() {
+                            let checking = self
+                                .job
+                                .as_ref()
+                                .is_some_and(|job| job.host == *host && job.action == "status");
+                            if ui
+                                .add_enabled_ui(!busy || checking, |ui| {
+                                    refresh_button(ui, checking)
+                                })
+                                .inner
+                                .clicked()
+                            {
                                 action = Some("status")
                             }
                         });
@@ -426,11 +448,12 @@ impl Panel {
                     }
                     detail_row(ui, l("Сервер", "Server"), host);
                     if let Some(n) = node.filter(|n| n.port > 0) {
-                        detail_row(
-                            ui,
-                            l("Транспорт", "Transport"),
-                            &format!("{} · TCP {}", n.transports.join(", "), n.port),
-                        );
+                        let value = format!("{} · TCP {}", n.transports.join(", "), n.port);
+                        let pulse = changed(ui, ui.id().with(("transport", host)), &value, 0.14);
+                        ui.scope(|ui| {
+                            ui.multiply_opacity(1. - 0.45 * pulse);
+                            detail_row(ui, l("Транспорт", "Transport"), &value);
+                        });
                     }
                     divider(ui);
                     crate::ui::right_actions(ui, |ui| {

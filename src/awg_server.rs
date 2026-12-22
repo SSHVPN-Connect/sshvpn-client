@@ -891,8 +891,10 @@ impl Manager {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, client: &Client, owner: &SavedProfile, users: bool) {
-        if self.job.is_some() {
+        let busy = self.job.is_some();
+        if busy && (self.reply.is_none() || self.host != owner.connection.server) {
             ui.horizontal(|ui| {
+                activity(ui);
                 status_light(
                     ui,
                     Signal::Pending,
@@ -944,17 +946,21 @@ impl Manager {
                         action = Some("list");
                     }
                 } else {
-                    if compact_pill(
-                        ui,
-                        if empty {
-                            "Настроить сервер"
-                        } else {
-                            "Добавить"
-                        },
-                        if empty { 172. } else { 120. },
-                        true,
-                    )
-                    .clicked()
+                    if ui
+                        .add_enabled_ui(!busy, |ui| {
+                            compact_pill(
+                                ui,
+                                if empty {
+                                    "Настроить сервер"
+                                } else {
+                                    "Добавить"
+                                },
+                                if empty { 172. } else { 120. },
+                                true,
+                            )
+                        })
+                        .inner
+                        .clicked()
                     {
                         self.dialog = Some(Dialog {
                             action: Action::Create,
@@ -963,7 +969,7 @@ impl Manager {
                             ip: String::new(),
                         });
                     }
-                    if icon(ui, "Обновить список", text_color()).clicked() {
+                    if refresh_button(ui, busy).clicked() {
                         self.success = Some(lang(
                             "Список пользователей обновлён.",
                             "User list refreshed.",
@@ -974,6 +980,9 @@ impl Manager {
             });
         });
         if let Some(reply) = &self.reply {
+            if busy {
+                ui.disable();
+            }
             if empty {
                 status_light(
                     ui,
@@ -1010,7 +1019,13 @@ impl Manager {
                 if reply.peers.is_empty() {
                     ui.colored_label(muted(), lang("Пока нет пользователей", "No users yet"));
                 }
-                for peer in &reply.peers {
+                let changes = RowChange::track(
+                    ui,
+                    ("awg", &self.host, &container),
+                    reply.peers.iter().map(|p| egui::Id::new(&p.id)),
+                );
+                for (i, peer) in reply.peers.iter().enumerate() {
+                    changes.gap(ui, i, 60.);
                     let local = local_peer(
                         &client.profiles.entries,
                         &self.host,
@@ -1028,7 +1043,7 @@ impl Manager {
                     let selected = current
                         .is_some_and(|p| p.public_key == peer.id && p.container == reply.container);
                     ui.push_id(&peer.id, |ui| {
-                        user_table_row(ui,selected,|ui| {
+                        user_table_row(ui,selected || changes.entering(i)>0.,|ui| {
                         ui.allocate_ui_with_layout(vec2(ui.available_width(),40.), Layout::left_to_right(Align::Center), |ui| {
                             let width=(ui.available_width()-184.).max(80.);
                             ui.allocate_ui_with_layout(vec2(width,40.),Layout::top_down(Align::Min),|ui|{
@@ -1088,6 +1103,7 @@ impl Manager {
                         });
                     });
                 }
+                changes.gap(ui, reply.peers.len(), 60.);
             }
         }
         self.share_dialog(ui);

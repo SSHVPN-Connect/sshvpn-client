@@ -69,13 +69,17 @@ pub(crate) fn error_color() -> Color32 {
 mod dashboard;
 mod editor;
 mod files;
+mod home;
 mod i18n;
+mod motion;
 mod names;
+pub(crate) use motion::*;
 mod openflux;
 mod routing;
 mod selection;
 mod server_access;
 mod services;
+mod settings;
 mod updates;
 mod vless_panel;
 mod widgets;
@@ -272,11 +276,16 @@ fn paint_notice(ctx: &egui::Context, toast: &Toast, bounds: Rect, offset: f32) -
                 paint_action_icon(
                     ui,
                     r.center(),
-                    "Копировать",
+                    if showing_done(ui, id.with("copy")) {
+                        "Готово"
+                    } else {
+                        "Копировать"
+                    },
                     mix(muted(), text_color(), hover),
                 );
                 if response.on_hover_text(tr("Скопировать ошибку")).clicked() {
                     ctx.copy_text(toast.message.clone());
+                    mark_done(ctx, id.with("copy"));
                 }
             }
             let mut end = ui.new_child(egui::UiBuilder::new().max_rect(close));
@@ -312,6 +321,7 @@ enum UpdateJob {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Appearance {
+    scene: usize,
     light: bool,
     english: bool,
     last: Option<(String, String)>,
@@ -369,6 +379,7 @@ pub struct Desktop {
     access_panel: server_access::Access,
     openflux: openflux::Panel,
     tools: tools::Tools,
+    home: home::Home,
     awg_server: awg_server::Manager,
     self_hosted: bool,
     vless_host: Option<vless_server::Form>,
@@ -399,6 +410,7 @@ pub struct Desktop {
     pub(crate) instance_listener: Option<crate::instance::Listener>,
     #[cfg(windows)]
     tray_initialized: bool,
+    update_feedback: Option<(f64, bool)>,
     update: Option<UpdateJob>,
     check_updates_on_start: bool,
     available_update: Option<String>,
@@ -441,6 +453,7 @@ impl Desktop {
         ctx.set_fonts(fonts);
         ctx.style_mut(|style| {
             style.animation_time = ENTER_SECONDS as f32;
+            style.interaction.tooltip_delay = 0.35;
             for (role, size) in [
                 (egui::TextStyle::Body, 14.0),
                 (egui::TextStyle::Small, 12.0),
@@ -469,6 +482,7 @@ impl Desktop {
             access_panel: Default::default(),
             openflux: Default::default(),
             tools: Default::default(),
+            home: Default::default(),
             awg_server: Default::default(),
             self_hosted: false,
             vless_host: None,
@@ -498,6 +512,7 @@ impl Desktop {
             instance_listener: None,
             #[cfg(windows)]
             tray_initialized: false,
+            update_feedback: None,
             update: None,
             check_updates_on_start: true,
             available_update: None,
@@ -608,6 +623,16 @@ impl Desktop {
         if self.closing || self.client.disconnecting.is_some() || !self.guard_routing() {
             return;
         }
+        if let (Some(old), Some(new)) = (
+            &self.client.active_profile,
+            self.client.profiles.entries.get(index),
+        ) {
+            if old.index != Some(index) {
+                self.client
+                    .notices
+                    .push((format!("{} → {}", old.name, new.name), false));
+            }
+        }
         self.pending_switch = Some((index, node, !self.profile_switch_on(Some(index))));
         self.switched_profile = false;
         self.client.disconnect();
@@ -706,7 +731,7 @@ impl Desktop {
 impl Desktop {
     fn show_toasts(&mut self, ctx: &egui::Context, bounds: Rect) {
         let now = Instant::now();
-        let motion = if self.animate_connection {
+        let motion = if motion_enabled(ctx) {
             TOAST_MOTION
         } else {
             Duration::ZERO
@@ -714,7 +739,13 @@ impl Desktop {
         let limit: usize = 1;
         self.toasts.retain(|toast| toast.expires + motion > now);
         // Start each timer only when there is room to display the notice.
+        self.client.notices.sort_by_key(|(_, error)| !error);
         self.client.notices.dedup();
+        if self.client.notices.first().is_some_and(|n| n.1)
+            && self.toasts.first().is_some_and(|n| !n.error)
+        {
+            self.toasts.clear();
+        }
         let count = limit
             .saturating_sub(self.toasts.len())
             .min(self.client.notices.len());
@@ -760,7 +791,14 @@ impl Desktop {
     }
 
     fn paint(&mut self, ctx: &egui::Context) {
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("motion-enabled"), self.animate_connection));
+        let motion =
+            self.animate_connection && !ctx.input(|i| i.viewport().minimized == Some(true));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("motion-enabled"), motion));
+        let duration = if motion { ENTER_SECONDS as f32 } else { 0. };
+        if ctx.style().animation_time != duration {
+            ctx.style_mut(|s| s.animation_time = duration);
+        }
+
         self.openflux.poll(ctx, &mut self.client);
         self.access_panel
             .services
@@ -789,77 +827,59 @@ impl Desktop {
                 } else {
                     self.connected_since = None;
                 }
-                notice_bounds = self.appbar(ui);
-                notice_bounds.min.y = 0.;
-                notice_bounds.max.y = ui.cursor().top();
-                divider(ui);
-                if self.setup_minimized && self.setup_pending() {
-                    let step = self.setup_progress.stage();
-                    let kind = if self.awg_setup.is_some() {
-                        "AWG"
-                    } else if self.vless_host.is_some() {
-                        "VLESS"
-                    } else {
-                        "SSH"
-                    };
-                    let subscription = self
-                        .new_profile_editor
-                        .as_ref()
-                        .is_some_and(|e| e.draft.mode == Mode::Vless)
-                        && self.vless_host.is_none();
-                    let label = if subscription {
-                        tr("Загрузка подписки…").to_owned()
-                    } else if ENGLISH.get() {
-                        format!("Setup · {kind}  {step}/5")
-                    } else {
-                        format!("Установка · {kind}  {step}/5")
-                    };
-                    ui.horizontal(|ui| {
-                        ui.add_space(16.);
-                        if compact_pill(ui, &label, 218., false).clicked() {
-                            self.setup_minimized = false;
-                        }
-                    });
-                }
-                let mut content = ui.available_rect_before_wrap();
-                let width = (content.width() * 0.20).clamp(184.0, 208.0);
-                let sidebar = Rect::from_min_size(content.min, vec2(width, content.height()));
-                ui.painter().rect_filled(sidebar, 0, rail());
-                ui.painter().line_segment(
-                    [sidebar.right_top(), sidebar.right_bottom()],
-                    Stroke::new(1.0_f32, border()),
-                );
-                let mut left = ui.new_child(
-                    egui::UiBuilder::new()
-                        .id_salt("sidebar")
-                        .max_rect(sidebar.shrink2(vec2(12.0, 16.0))),
-                );
-                self.profile_sidebar(&mut left);
-                content.min.x = sidebar.right();
+                let on_home = self.home.visible;
+                screen_body(ui, "root-view", usize::from(!on_home), |ui| {
+                    ui.set_min_size(ui.available_size());
+                    if on_home {
+                        notice_bounds = self.paint_home(ui);
+                        return;
+                    }
+                    notice_bounds = self.appbar(ui);
+                    notice_bounds.min.y = 0.;
+                    notice_bounds.max.y = ui.cursor().top();
+                    divider(ui);
+                    let mut content = ui.available_rect_before_wrap();
+                    let width = (content.width() * 0.20).clamp(184.0, 208.0);
+                    let sidebar = Rect::from_min_size(content.min, vec2(width, content.height()));
+                    ui.painter().rect_filled(sidebar, 0, rail());
+                    ui.painter().line_segment(
+                        [sidebar.right_top(), sidebar.right_bottom()],
+                        Stroke::new(1.0_f32, border()),
+                    );
+                    let mut left = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt("sidebar")
+                            .max_rect(sidebar.shrink2(vec2(12.0, 16.0))),
+                    );
+                    self.profile_sidebar(&mut left);
+                    content.min.x = sidebar.right();
 
-                let mut main = ui.new_child(
-                    egui::UiBuilder::new()
-                        .id_salt(("main", self.tools.page))
-                        .max_rect(content),
-                );
-                main.set_clip_rect(content);
-                screen_body(&mut main, "page", self.tools.page.into(), |ui| {
-                    let viewport_bottom = content.bottom();
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            egui::Frame::NONE
-                                .inner_margin(egui::Margin::symmetric(16, 16))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    ui.spacing_mut().item_spacing = vec2(8., 8.);
-                                    if self.tools.page == 0 {
-                                        self.dashboard(ui, viewport_bottom);
-                                    } else {
-                                        self.tools.paint(ui, &self.client);
-                                    }
-                                });
-                        });
+                    let mut main = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt(("main", self.tools.page))
+                            .max_rect(content),
+                    );
+                    main.set_clip_rect(content);
+                    screen_body(&mut main, "page", self.tools.page.into(), |ui| {
+                        let viewport_bottom = content.bottom();
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                egui::Frame::NONE
+                                    .inner_margin(egui::Margin::symmetric(16, 16))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.spacing_mut().item_spacing = vec2(8., 8.);
+                                        if self.tools.page == 0 {
+                                            self.dashboard(ui, viewport_bottom);
+                                        } else if self.tools.page == settings::PAGE {
+                                            self.settings(ui);
+                                        } else {
+                                            self.tools.paint(ui, &self.client);
+                                        }
+                                    });
+                            });
+                    });
                 });
             });
         if let Some(mut editor) = self.new_profile_editor.take() {
@@ -936,6 +956,8 @@ impl eframe::App for Desktop {
                 self.client.disconnect();
             }
         }
+        self.animate_connection =
+            windows_allows_motion() && !ctx.input(|i| i.viewport().minimized == Some(true));
         if !self.closing {
             if std::mem::take(&mut self.check_updates_on_start) {
                 self.check_for_update(true);
@@ -979,9 +1001,12 @@ impl eframe::App for Desktop {
                     }
                 }
             }
+            let method = self.home.pending_method.take();
             if let Some((index, node, changed)) = self.pending_switch.take() {
                 if stopped && !self.closing && self.client.profiles.entries.get(index).is_some() {
-                    if let Some(n) = node {
+                    if let Some(method) = method {
+                        self.reconnect_home_method(index, method);
+                    } else if let Some(n) = node {
                         self.select_vless_node(index, n, true);
                     } else {
                         self.change_connection(Some(index));
@@ -1047,6 +1072,21 @@ impl eframe::App for Desktop {
         }
         if self.client.disconnecting.is_some() {
             ctx.request_repaint_after(Duration::from_millis(80));
+        }
+        #[cfg(windows)]
+        {
+            if let Some(tray) = self.tray.as_mut() {
+                let ready = self
+                    .client
+                    .tunnel
+                    .as_ref()
+                    .is_some_and(Connection::is_ready);
+                let busy = self.client.disconnecting.is_some()
+                    || self.pending_switch.is_some()
+                    || (self.client.tunnel.is_some() && !ready);
+                tray.status(ready, busy, self.appearance.english);
+            }
+            self.animate_connection &= crate::tray::visible(frame);
         }
         self.paint(ctx);
     }

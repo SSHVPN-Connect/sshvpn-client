@@ -54,6 +54,8 @@ impl Profiles {
     pub(crate) fn activate_method(&mut self, index: usize, slot: usize) {
         let current = &mut self.entries[index];
         let mut next = current.methods.remove(slot);
+        current.preferred = None;
+        next.preferred = Some(PreferredMethod::Native);
         next.methods = std::mem::take(&mut current.methods);
         let mut old = std::mem::replace(current, next);
         std::mem::swap(&mut current.name, &mut old.name);
@@ -70,6 +72,8 @@ impl Profiles {
         let mut login = self.servers.remove(server);
         let old = &mut self.entries[index];
         login.methods = std::mem::take(&mut old.methods);
+        old.preferred = None;
+        login.preferred = Some(PreferredMethod::Native);
         std::mem::swap(&mut login.name, &mut old.name);
         std::mem::swap(&mut login.adapter_id, &mut old.adapter_id);
         let device = std::mem::replace(old, login);

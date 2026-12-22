@@ -22,6 +22,7 @@ pub(super) struct Picker {
     loading: Option<JoinHandle<Result<Catalog, ()>>>,
     items: Catalog,
     selected: BTreeSet<String>,
+    refreshing: Option<String>,
     job: Option<JoinHandle<Result<RouteSite, ()>>>,
     batch: Option<JoinHandle<Batch>>,
 }
@@ -113,6 +114,7 @@ impl Picker {
     ) {
         let mut result = None;
         if self.job.as_ref().is_some_and(|job| job.is_finished()) {
+            self.refreshing = None;
             result = Some(self.job.take().unwrap().join().unwrap_or(Err(())));
         }
         let busy = self.busy();
@@ -123,28 +125,37 @@ impl Picker {
         if !self.open {
             action_row(ui, |ui| {
                 let compact = ui.available_width() < 466.;
-                if busy {
-                    ui.spinner();
-                    ui.label(lang("Обновление адресов…", "Updating addresses…"));
-                } else if form_action(
-                    ui,
-                    if compact {
-                        lang("+ Добавить", "+ Add")
-                    } else {
-                        lang("+ Добавить сайт или приложение", "+ Add site or app")
-                    },
-                    if compact { 120. } else { 258. },
-                    true,
-                )
-                .clicked()
+                if ui
+                    .add_enabled_ui(!busy, |ui| {
+                        form_action(
+                            ui,
+                            if compact {
+                                lang("+ Добавить", "+ Add")
+                            } else {
+                                lang("+ Добавить сайт или приложение", "+ Add site or app")
+                            },
+                            if compact { 120. } else { 258. },
+                            true,
+                        )
+                    })
+                    .inner
+                    .clicked()
                 {
                     self.open = true;
                     self.loading = Some(thread::spawn(|| catalog(&fetch(IPLIST)?)));
                 }
                 info_tip(ui,lang("Сети приложений загружаются из IPList при открытии списка. Общие сети могут включать другие сайты. Для отдельных доменов используется Google DNS.","IPList networks load when the list opens. Shared networks may include other sites. Custom domains use Google DNS."));
-                if !busy && !routing.sites.is_empty() && !self.open {
+                if !routing.sites.is_empty() && !self.open {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if compact_pill(ui, "Обновить все", 148., false).clicked() {
+                        if self.batch.is_some() {
+                            busy_action(ui, 148., lang("Обновление…", "Refreshing…"));
+                        } else if ui
+                            .add_enabled_ui(!busy, |ui| {
+                                compact_pill(ui, "Обновить все", 148., false)
+                            })
+                            .inner
+                            .clicked()
+                        {
                             let sites = routing.sites.clone();
                             self.batch = Some(thread::spawn(move || refresh_all(sites, fetch)));
                             ui.ctx().request_repaint();
@@ -174,16 +185,12 @@ impl Picker {
             surface(rail(), 9, 8).show(ui, |ui| {
                 action_row(ui, |ui| {
                     ui.strong("IPList");
-                    if self.loading.is_some() {
-                        ui.spinner();
-                    } else {
-                        ui.colored_label(muted(), self.items.len().to_string());
-                    }
+                    ui.colored_label(muted(), self.items.len().to_string());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (r, x) = toolbar_button(ui, "Закрыть");
                         paint_action_icon(ui, r.center(), "×", text_color());
                         close = x.clicked();
-                        if self.loading.is_none() && refresh_icon(ui).clicked() {
+                        if refresh_button(ui, self.loading.is_some()).clicked() {
                             self.loading = Some(thread::spawn(|| catalog(&fetch(IPLIST)?)));
                         }
                     });
@@ -338,8 +345,9 @@ impl Picker {
                 divider(ui);
                 action_row(ui, |ui| {
                     let count = self.selected.len();
+                    let pulse = changed(ui, ui.id().with("site-count"), count, 0.25);
                     ui.colored_label(
-                        muted(),
+                        mix(muted(), accent(), pulse),
                         format!("{} · {count}", lang("Выбрано", "Selected")),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -433,7 +441,9 @@ impl Picker {
                             if button.clicked() {
                                 remove = Some(i)
                             }
-                            if refresh_icon(ui).clicked() {
+                            if refresh_button(ui, self.refreshing.as_ref() == Some(&site.name))
+                                .clicked()
+                            {
                                 start = Some((site.name.clone(), site.iplist))
                             }
                         });
@@ -453,11 +463,12 @@ impl Picker {
                         }
                     });
                 });
-                if open {
+                let t = animated_flag(ui, ui.id().with(("details", &site.name)), open, 0.16);
+                if t > 0. {
                     divider(ui);
                     egui::ScrollArea::vertical()
                         .id_salt(("networks", i))
-                        .max_height(136.)
+                        .max_height(136. * t)
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(site.networks.join("\n"))
@@ -473,6 +484,7 @@ impl Picker {
             self.details = None;
         }
         if let Some((name, iplist)) = start {
+            self.refreshing = Some(name.clone());
             self.job = Some(thread::spawn(move || resolve(&name, iplist, fetch)));
             ui.ctx().request_repaint();
         }

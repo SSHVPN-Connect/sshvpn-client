@@ -563,16 +563,9 @@ impl InviteUi {
                         if crate::ui::compact_pill(ui, "Добавить", 98.0, true).clicked() {
                             self.share_request = true;
                         }
-                        if ui
-                            .add_enabled_ui(self.worker.is_none(), crate::ui::refresh_icon)
-                            .inner
-                            .clicked()
-                        {
+                        if crate::ui::refresh_button(ui, self.worker.is_some()).clicked() {
                             automatic = false;
                             start = true;
-                        }
-                        if self.worker.is_some() {
-                            ui.spinner();
                         }
                     });
                 });
@@ -631,7 +624,13 @@ impl InviteUi {
                         if entries.is_empty() {
                             ui.label(tr("Приглашений пока нет."));
                         }
-                        for entry in entries {
+                        let changes = crate::ui::RowChange::track(
+                            ui,
+                            "invites",
+                            entries.iter().map(|e| egui::Id::new(&e.user)),
+                        );
+                        for (i, entry) in entries.iter().enumerate() {
+                            changes.gap(ui, i, 64.);
                             let confirming = self
                                 .revoke_user
                                 .as_ref()
@@ -639,7 +638,19 @@ impl InviteUi {
                                 .map(|(_, change)| *change);
                             let action = ui
                                 .add_enabled_ui(self.worker.is_none(), |ui| {
-                                    access_row(ui, entry, confirming)
+                                    ui.push_id(&entry.user, |ui| {
+                                        let action = access_row(ui, entry, confirming);
+                                        if changes.entering(i) > 0. {
+                                            ui.painter().rect_filled(
+                                                ui.min_rect(),
+                                                8,
+                                                crate::ui::mint()
+                                                    .gamma_multiply(changes.entering(i) * 0.12),
+                                            );
+                                        }
+                                        action
+                                    })
+                                    .inner
                                 })
                                 .inner;
                             match action {
@@ -651,6 +662,7 @@ impl InviteUi {
                                 AccessAction::None => {}
                             }
                         }
+                        changes.gap(ui, entries.len(), 64.);
                     }
                     None => {
                         if operation == Operation::Import {

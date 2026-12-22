@@ -68,6 +68,22 @@ fn validates_bundled_engine() {
         }
 }
 #[test]
+fn refresh_keeps_exact_link_with_identical_display_names() {
+    let p = SavedProfile {
+        mode: Mode::Vless,
+        ..Default::default()
+    };
+    let url = "https://example.org/sub/test";
+    let a = format!("{URI}#One");
+    let b = a.replace("11111111-", "33333333-");
+    assert_ne!(a, b);
+    let p = prepare_with(p, url, |_| Ok(format!("{a}\n{b}").into_bytes())).unwrap();
+    let p = prepare_with(p, url, |_| Ok(format!("{b}\n{a}").into_bytes())).unwrap();
+    let secret = credentials::decrypt(p.encrypted_secret.as_ref().unwrap()).unwrap();
+    assert_eq!(selected_link(&p, secret).unwrap(), a);
+}
+
+#[test]
 fn refresh_retains_server_and_protects_secrets() {
     let p = SavedProfile {
         mode: Mode::Vless,

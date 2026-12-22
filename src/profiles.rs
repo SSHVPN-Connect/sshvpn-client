@@ -17,6 +17,8 @@ pub struct AwgPeer {
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedProfile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred: Option<PreferredMethod>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub methods: Vec<SavedProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -187,6 +189,14 @@ impl Ipv4Routing {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PreferredMethod {
+    // The active configuration already contains the native protocol and SSH mode.
+    Native,
+    LinkedSsh { socks: bool },
+    OpenFlux { socks: bool },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
     Vless,
     Awg,
@@ -219,6 +229,7 @@ impl Default for SavedProfile {
             openflux_host: None,
             openflux_label: None,
             openflux_secret: None,
+            preferred: None,
             adapter_id: None,
             subscription: None,
             awg_peer: None,
@@ -293,6 +304,7 @@ impl Profiles {
                         openflux_host: None,
                         openflux_label: None,
                         openflux_secret: None,
+                        preferred: None,
                         adapter_id: None,
                         subscription: None,
                         awg_peer: None,

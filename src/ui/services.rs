@@ -68,7 +68,7 @@ fn script(action: Action, target: &str) -> String {
 struct Job {
     host: String,
     action: Action,
-    flux: bool,
+    target: String,
     worker: JoinHandle<Result<Reply, String>>,
 }
 #[derive(Default)]
@@ -77,6 +77,8 @@ pub(super) struct Services {
     snapshot: Option<(String, Vec<Service>)>,
     confirm: Option<(String, Service, Action)>,
     flux_busy: bool,
+    updated: Option<Instant>,
+    stale: bool,
 }
 
 impl Services {
@@ -99,7 +101,7 @@ impl Services {
         self.job = Some(Job {
             host,
             action,
-            flux: target == "flux",
+            target: target.clone(),
             worker: thread::spawn(move || {
                 ENGLISH.set(english);
                 let secret = Client::connection_secret(&profile)?;
@@ -145,7 +147,7 @@ impl Services {
             .unwrap_or_else(|_| Err("SSH worker interrupted".into()))
         {
             Ok(reply) => {
-                if job.flux {
+                if job.target == "flux" {
                     panel.service_changed(client, &job.host, job.action == Action::Remove);
                 }
                 let text = match job.action {
@@ -162,11 +164,19 @@ impl Services {
                     Action::Update => Some(lang("Обновлений нет", "Already up to date")),
                 };
                 self.flux_busy = panel.busy();
+                self.updated = Some(Instant::now());
+                self.stale = false;
                 self.snapshot = Some((job.host, reply.rows));
                 client.report(Ok(()), text);
             }
             Err(e) => {
-                self.snapshot = None;
+                if self
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|(host, _)| *host == job.host)
+                {
+                    self.stale = true;
+                }
                 client.report(Err(e), None);
             }
         }
@@ -182,39 +192,34 @@ impl Services {
         action_row(ui, |ui| {
             ui.strong(lang("Установленные службы", "Installed services"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add_enabled_ui(!self.busy(), refresh_icon)
+                let listing = self
+                    .job
+                    .as_ref()
+                    .is_some_and(|j| j.host == *host && j.action == Action::List);
+                refresh = ui
+                    .add_enabled_ui(listing || !self.busy(), |ui| refresh_button(ui, listing))
                     .inner
-                    .clicked()
-                {
-                    refresh = true;
+                    .clicked();
+                if self.stale && self.snapshot.as_ref().is_some_and(|(h, _)| h == host) {
+                    let mins = self.updated.map_or(0, |t| t.elapsed().as_secs() / 60);
+                    ui.label(
+                        RichText::new(if ENGLISH.get() {
+                            format!("Cached · {mins} min ago")
+                        } else {
+                            format!("Кэш · {mins} мин назад")
+                        })
+                        .size(12.)
+                        .color(muted()),
+                    );
                 }
             });
         });
         if refresh {
             self.start(owner, Action::List, String::new());
         }
-        if let Some(job) = &self.job {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.colored_label(
-                    muted(),
-                    if job.host != *host {
-                        lang(
-                            "Идёт операция на другом сервере…",
-                            "Another server is busy…",
-                        )
-                    } else {
-                        match job.action {
-                            Action::List => lang("Проверяем службы…", "Checking services…"),
-                            Action::Start => lang("Запускаем службу…", "Starting service…"),
-                            Action::Stop => lang("Останавливаем службу…", "Stopping service…"),
-                            Action::Update => lang("Обновляем службу…", "Updating service…"),
-                            Action::Remove => lang("Удаляем службу…", "Removing service…"),
-                        }
-                    },
-                );
-            });
+        let current = self.job.as_ref().filter(|j| &j.host == host);
+        if current.is_some() && !self.snapshot.as_ref().is_some_and(|(h, _)| h == host) {
+            ui.label(lang("Проверяем службы…", "Checking services…"));
             return;
         }
         let Some((_, rows)) = self.snapshot.as_ref().filter(|(h, _)| h == host) else {
@@ -227,13 +232,20 @@ impl Services {
             );
             return;
         };
+        let changes = RowChange::track(
+            ui,
+            ("services", host),
+            rows.iter().map(|r| egui::Id::new(&r.id)),
+        );
         if rows.is_empty() {
+            changes.gap(ui, 0, 56.);
             ui.colored_label(muted(), lang("Службы не найдены", "No services found"));
             return;
         }
         let mut start = None;
         let busy = self.busy();
-        for row in rows {
+        for (i, row) in rows.iter().enumerate() {
+            changes.gap(ui, i, 56.);
             ui.push_id(&row.id, |ui| {
                 user_table_row(ui, false, |ui| {
                     action_row(ui, |ui| {
@@ -249,7 +261,16 @@ impl Services {
                                 .on_hover_text(&row.label);
                             },
                         );
-                        if row.running {
+                        let pending = current.filter(|j| j.target == row.id).map(|j| j.action);
+                        if let Some(action) = pending {
+                            let text = match action {
+                                Action::Start => lang("Запуск…", "Starting…"),
+                                Action::Stop => lang("Остановка…", "Stopping…"),
+                                Action::Update => lang("Обновление…", "Updating…"),
+                                _ => lang("Удаление…", "Removing…"),
+                            };
+                            status_light(ui, Signal::Pending, text);
+                        } else if row.running {
                             status_light(ui, Signal::Online, lang("Работает", "Running"));
                         } else {
                             status_light(ui, Signal::Offline, lang("Остановлена", "Stopped"));
@@ -273,7 +294,16 @@ impl Services {
                                 (Action::Update, "Загрузить обновление"),
                                 (toggle, ""),
                             ] {
-                                let available = !busy && (!connected || action == Action::Start);
+                                if pending == Some(action) {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        vec2(if icon.is_empty() { 106. } else { 36. }, 36.),
+                                        Sense::hover(),
+                                    );
+                                    activity_icon(ui, rect.center());
+                                    continue;
+                                }
+                                let available =
+                                    !self.stale && !busy && (!connected || action == Action::Start);
                                 let r = ui
                                     .add_enabled_ui(available, |ui| {
                                         if icon.is_empty() {
@@ -297,7 +327,9 @@ impl Services {
                                         response
                                     })
                                     .inner
-                                    .on_disabled_hover_text(if connected {
+                                    .on_disabled_hover_text(if self.stale {
+                                        lang("Обновите список", "Refresh the list")
+                                    } else if connected {
                                         lang("Сначала отключите туннель", "Disconnect first")
                                     } else {
                                         lang("Дождитесь завершения операции", "Wait for completion")
@@ -315,6 +347,7 @@ impl Services {
                 })
             });
         }
+        changes.gap(ui, rows.len(), 56.);
         if let Some(target) = start {
             self.start(owner, Action::Start, target);
         }
@@ -348,5 +381,62 @@ impl Services {
         if modal.inner.0 || modal.inner.1 || modal.should_close() {
             self.confirm = None;
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    #[test]
+    fn refresh_retains_only_current_hosts_rows_and_marks_failed_snapshot() {
+        let ctx = egui::Context::default();
+        let mut desktop = super::super::tests::layout_fixture(&ctx);
+        let mut owner = desktop.client.draft.clone();
+        let host = owner.connection.server.clone();
+        let mut services = Services {
+            snapshot: Some((
+                host.clone(),
+                vec![Service {
+                    id: "demo".into(),
+                    label: "Example service".into(),
+                    managed: true,
+                    running: true,
+                }],
+            )),
+            updated: Some(Instant::now()),
+            job: Some(Job {
+                host,
+                target: "demo".into(),
+                action: Action::Update,
+                worker: thread::spawn(|| Err("offline".into())),
+            }),
+            ..Default::default()
+        };
+        let draw = |services: &mut Services, p: &SavedProfile| {
+            ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| services.show(ui, p, false));
+            })
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        let rows = draw(&mut services, &owner);
+        assert!(rows.iter().any(|r| r == "Example service"));
+        assert!(rows.iter().any(|r| r == "Обновление…"));
+        owner.connection.server = "other.example.org".into();
+        assert!(!draw(&mut services, &owner)
+            .iter()
+            .any(|r| r == "Example service"));
+        while services.busy() {
+            services.poll(&ctx, &mut desktop.client, &mut desktop.openflux);
+            thread::yield_now();
+        }
+        let rows = draw(&mut services, &desktop.client.draft);
+        assert!(rows.iter().any(|r| r == "Example service"));
+        assert!(rows.iter().any(|r| r.contains("Кэш")));
     }
 }

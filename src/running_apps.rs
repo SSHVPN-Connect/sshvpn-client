@@ -195,18 +195,16 @@ impl Picker {
                 )
             });
             ui.checkbox(&mut self.all_processes, "Все процессы");
-            refresh = ui
-                .add_enabled_ui(self.worker.is_none(), |ui| {
-                    crate::ui::pill(ui, "Обновить", 102.0, false)
-                })
-                .inner
-                .clicked();
+            if self.worker.is_some() {
+                crate::ui::busy_action(ui, 110., "Поиск…");
+            } else {
+                refresh = crate::ui::compact_pill(ui, "Обновить", 110., false).clicked();
+            }
         });
         if refresh {
             self.refresh();
         }
         if self.worker.is_some() {
-            ui.spinner();
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         let Some(selection) = &mut self.selection else {
@@ -222,7 +220,15 @@ impl Picker {
                     (row.has_window || self.all_processes) && row.searchable.contains(&search)
                 }) {
                     matched = true;
-                    crate::ui::surface(crate::ui::rail(), 9, 8).show(ui, |ui| {
+                    let selected = contains(selection, &row.path);
+                    let pulse =
+                        crate::ui::changed(ui, ui.id().with(("app", &row.path)), selected, 0.3);
+                    let fill = if selected {
+                        crate::ui::mix(crate::ui::rail(), crate::ui::mint(), 0.05 + 0.12 * pulse)
+                    } else {
+                        crate::ui::rail()
+                    };
+                    crate::ui::surface(fill, 9, 8).show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
                             if let Some(icon) = &row.icon {

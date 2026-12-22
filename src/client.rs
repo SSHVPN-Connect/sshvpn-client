@@ -264,7 +264,11 @@ impl Client {
             if let Some(index) = self.profiles.selected {
                 let mut updated = self.profiles.clone();
                 updated.entries[index].mode = mode;
+                updated.entries[index].preferred = Some(crate::profiles::PreferredMethod::Native);
                 self.store(updated)?;
+            }
+            if self.profiles.selected.is_some() {
+                self.draft.preferred = Some(crate::profiles::PreferredMethod::Native);
             }
             self.draft.mode = mode;
         }

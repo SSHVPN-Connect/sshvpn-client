@@ -127,7 +127,13 @@ pub(super) fn list_picker(ui: &mut Ui, key: &str, names: &[String], index: &mut 
         FontId::proportional(14.),
         text_color(),
     );
-    paint_menu_arrow(ui, r.rect.shrink(5.));
+    let openness = animated_flag(
+        ui,
+        id.with("arrow"),
+        ui.memory(|m| m.is_popup_open(id)),
+        0.14,
+    );
+    paint_menu_arrow(ui, r.rect.shrink(5.), openness);
     let mut anchor = r.clone();
     anchor.rect = anchor.rect.translate(vec2(0., 4.));
     egui::popup::popup_below_widget(
@@ -136,6 +142,7 @@ pub(super) fn list_picker(ui: &mut Ui, key: &str, names: &[String], index: &mut 
         &anchor,
         egui::popup::PopupCloseBehavior::CloseOnClickOutside,
         |ui| {
+            ui.multiply_opacity(0.35 + 0.65 * openness);
             egui::ScrollArea::vertical()
                 .max_height(240.)
                 .show(ui, |ui| {
@@ -235,7 +242,7 @@ fn progress(ui: &mut Ui, label: &str, percent: Option<usize>, since: Option<Inst
     let elapsed = since.map_or(0, |t| t.elapsed().as_secs());
     ui.add_space(10.);
     ui.horizontal_wrapped(|ui| {
-        ui.spinner();
+        crate::ui::activity(ui);
         ui.strong(label);
         if let Some(n) = percent {
             ui.colored_label(accent(), format!("{n}%"));
@@ -249,8 +256,16 @@ fn progress(ui: &mut Ui, label: &str, percent: Option<usize>, since: Option<Inst
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.), egui::Sense::hover());
         ui.painter().rect_filled(r, 3, border());
         if n > 0 {
+            let fraction = n.min(100) as f32 / 100.;
+            let shown = if motion_enabled(ui.ctx()) {
+                ui.ctx()
+                    .animate_value_with_time(ui.id().with(("check", since)), fraction, 0.14)
+                    .min(fraction)
+            } else {
+                fraction
+            };
             ui.painter().rect_filled(
-                egui::Rect::from_min_size(r.min, vec2(r.width() * n.min(100) as f32 / 100., 6.)),
+                egui::Rect::from_min_size(r.min, vec2(r.width() * shown, 6.)),
                 3,
                 accent(),
             );
@@ -397,8 +412,11 @@ impl Tools {
                 }
                 let active = self.page == id;
                 let t = if motion {
-                    ui.ctx()
-                        .animate_bool_with_time(response.id.with("fill"), active, 0.36)
+                    ui.ctx().animate_bool_with_time(
+                        response.id.with("fill"),
+                        active,
+                        SELECTION_SECONDS as f32,
+                    )
                 } else {
                     u8::from(active) as f32
                 };
@@ -632,7 +650,7 @@ impl Tools {
             });
             if installed {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add_enabled_ui(!busy, |ui| tunnel_switch(ui, self.running)).inner.clicked() {
+                    if ui.add_enabled_ui(!busy, |ui| tunnel_switch(ui, self.running,false)).inner.clicked() {
                         action = Some(if self.running { "Stop" } else { "Start" });
                     }
                     status_light(ui,if self.running {Signal::Online}else{Signal::Offline},
@@ -670,7 +688,7 @@ impl Tools {
                         ui.horizontal(|ui| {
                             ui.label(label);
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if tunnel_switch(ui, *value == 1).clicked() {
+                                if tunnel_switch(ui, *value == 1, false).clicked() {
                                     *value = 1 - *value;
                                     action = Some("Apply");
                                 }
@@ -775,10 +793,15 @@ impl Tools {
                 "Test" => progress(
                     ui,
                     &format!(
-                        "{}  {} / {}",
+                        "{}  {} / {}  ·  {}",
                         tr("Проверка"),
                         self.scores.len(),
-                        self.setup.names.len()
+                        self.setup.names.len(),
+                        self.setup
+                            .names
+                            .get(self.scores.len())
+                            .map(String::as_str)
+                            .unwrap_or_else(|| lang("Итоговая проверка", "Final check"))
                     ),
                     Some(pct),
                     self.zap_time,
@@ -1108,7 +1131,7 @@ fn strategy_table(ui: &mut Ui, scores: &[Score], setup: &Setup, busy: bool) -> O
         |ui, widths| {
             for score in scores {
                 let idx = setup.names.iter().position(|v| v == &score.name);
-                let active = idx == Some(setup.index);
+                let active = !busy && idx == Some(setup.index);
                 let enabled = !busy && idx.is_some();
                 let (mut cells, response) = Cells::start(ui, widths, active, enabled);
                 if enabled

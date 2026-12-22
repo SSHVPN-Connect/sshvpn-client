@@ -71,8 +71,9 @@ impl Desktop {
                     vec2(ui.available_width(), 32.0),
                     Layout::right_to_left(Align::Center),
                     |ui| {
-                        if draw_pill(ui, "Выбрать файл", vec2(136., 32.), false).clicked()
-                        {
+                        let browse = draw_pill(ui, "Выбрать файл", vec2(136., 32.), false);
+                        field_feedback(ui, "Файл приватного ключа", &browse);
+                        if browse.clicked() {
                             match select_file(
                                 "Выбрать приватный ключ SSH",
                                 "Все файлы (*.*)\0*.*\0\0",
@@ -94,8 +95,16 @@ impl Desktop {
                             .unwrap_or(tr("Файл не выбран"));
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             ui.add_space(6.);
-                            ui.add(egui::Label::new(RichText::new(name).color(muted())).truncate())
-                                .on_hover_text(&profile.connection.key);
+                            let pulse = changed(ui, ui.id().with("file"), name, 0.32);
+                            ui.add(
+                                egui::Label::new(RichText::new(name).color(mix(
+                                    muted(),
+                                    mint(),
+                                    pulse,
+                                )))
+                                .truncate(),
+                            )
+                            .on_hover_text(&profile.connection.key);
                         });
                     },
                 );
@@ -379,6 +388,7 @@ impl Desktop {
             };
             if form_action(ui, label, width, true).clicked() {
                 if let Err(error) = self.save_profile() {
+                    flag_invalid(ui, &error);
                     self.client.report(Err(error), None);
                 }
             }
@@ -481,6 +491,9 @@ impl Desktop {
             self.client.confirming_delete = false;
             let result = self.client.delete_profile();
             if result.is_ok() {
+                if self.client.profiles.selected.is_some() {
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("focus-next-profile"), true));
+                }
                 self.client.editing = false;
                 self.discard_routing();
             }
@@ -654,6 +667,7 @@ impl Desktop {
         }
         if profile_done {
             let vless = self.client.draft.mode == Mode::Vless;
+            let mut lost_node = false;
             let result = self
                 .profile_setup
                 .take()
@@ -668,6 +682,14 @@ impl Desktop {
                         self.client.load_selection();
                         Ok(())
                     } else {
+                        if let (Some(old), Some(new)) =
+                            (&self.client.draft.subscription, &profile.subscription)
+                        {
+                            if let Some(previous) = old.nodes.get(old.selected) {
+                                lost_node =
+                                    !new.nodes.iter().any(|n| n.endpoint == previous.endpoint);
+                            }
+                        }
                         self.client.save_prepared_profile(profile)
                     }
                 });
@@ -675,7 +697,13 @@ impl Desktop {
             let saved = result.is_ok();
             self.client.report(
                 result,
-                Some(if vless {
+                Some(if lost_node {
+                    if ENGLISH.get() {
+                        "Previous node is gone. Check the selected server."
+                    } else {
+                        "Прежний узел недоступен. Проверьте выбранный сервер."
+                    }
+                } else if vless {
                     "Подписка обновлена."
                 } else {
                     "Сервер настроен. Профиль сохранён."
@@ -820,7 +848,21 @@ impl Desktop {
                     ))
                     .auto_shrink([false, true])
                     .max_height(body_height)
-                    .show(ui, |ui| self.profile_fields(ui));
+                    .show(ui, |ui| {
+                        let transition = changed(
+                            ui,
+                            id.with("fields"),
+                            (
+                                self.self_hosted,
+                                self.vless_host.is_some(),
+                                self.client.draft.mode as usize,
+                                self.client.draft.authentication == Authentication::Key,
+                            ),
+                            0.16,
+                        );
+                        ui.multiply_opacity(1. - 0.42 * transition);
+                        self.profile_fields(ui)
+                    });
                 ui.add_space(6.);
                 divider(ui);
                 ui.add_space(6.);

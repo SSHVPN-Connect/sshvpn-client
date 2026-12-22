@@ -1,4 +1,5 @@
 use super::*;
+use crate::profiles::PreferredMethod;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Technology {
@@ -113,6 +114,59 @@ fn profile_subtitle(
 }
 
 impl Desktop {
+    pub(super) fn return_to_profile(&mut self) {
+        let profiles = &self.client.profiles;
+        let active = self.client.active_profile.as_ref().and_then(|p| p.index);
+        #[cfg(windows)]
+        let flux = match &self.client.tunnel {
+            Some(Connection::OpenFlux(t)) => profiles
+                .entries
+                .iter()
+                .position(|p| p.matches_server(&t.host))
+                .map(|i| (i, t.host.clone(), Technology::OpenFlux)),
+            _ => None,
+        };
+        #[cfg(not(windows))]
+        let flux: Option<(usize, String, Technology)> = None;
+        let active = flux.as_ref().map(|f| f.0).or(active);
+        let target = active
+            .filter(|&i| i < profiles.entries.len())
+            .or_else(|| self.last_profile_index())
+            .or(profiles.selected)
+            .or_else(|| (!profiles.entries.is_empty()).then_some(0));
+        if let Err(error) = self.client.select(target) {
+            self.client.report(Err(error), None);
+            return;
+        }
+        self.tools.page = 0;
+        self.profile_search.clear();
+        self.discard_routing();
+        self.profile_tab = ProfileTab::Connection;
+        if let Some(index) = target {
+            self.restore_method(index);
+        }
+        if flux.is_some() {
+            self.server_view = flux;
+        }
+    }
+
+    pub(super) fn home_button(&mut self, ui: &mut Ui) {
+        let hint = if ENGLISH.get() {
+            "Back to profile"
+        } else {
+            "Вернуться к профилю"
+        };
+        let (rect, response, hover) = control(ui, vec2(36., 36.), hint);
+        ui.painter()
+            .rect_filled(rect, 10, hover_color().gamma_multiply(hover));
+        self.assets.mark.draw(ui, rect.center() - vec2(16., 16.));
+        if response.on_hover_text(hint).clicked() {
+            self.return_to_profile();
+            self.home.visible = false;
+            ui.ctx().request_repaint();
+        }
+    }
+
     pub(super) fn appbar(&mut self, ui: &mut Ui) -> Rect {
         let mut slot = ui.clip_rect();
         let notifying = !self.toasts.is_empty() || !self.client.notices.is_empty();
@@ -121,9 +175,10 @@ impl Desktop {
             .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (logo, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-                self.assets.mark.draw(ui, logo.min);
-                ui.label(RichText::new("SSH Tunnel").size(17.0).strong());
+                if self.home.enabled {
+                    self.back_to_home(ui);
+                }
+                self.home_button(ui);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let stopping = self.client.disconnecting.is_some();
                     let ready = self.client.tunnel.as_ref().is_some_and(Connection::is_ready);
@@ -135,17 +190,6 @@ impl Desktop {
                             "Настройка адаптера"
                         } else if busy { "Подключение…" } else { "Не подключено" };
 
-                    if ui.add_enabled_ui(self.update.is_none(), |ui| {
-                        let (rect, response) = toolbar_button(ui, "Проверить обновления");
-                        paint_action_icon(ui, rect.center(), "Обновить список", text_color());
-                        if self.available_update.is_some() {
-                            ui.painter().circle_filled(rect.right_top() + vec2(-5.,5.), 4., accent());
-                        }
-                        response
-                    }).inner.clicked() {
-                        self.check_for_update(false);
-                    }
-
                     let last = self.last_profile_index();
                     let show = self.client.active_profile.as_ref().map(|profile| (
                         profile.name.clone(), profile.server.clone(), profile.mode, profile.socks_port, profile.ipv4_routing.clone(),
@@ -155,16 +199,20 @@ impl Desktop {
                     }));
                     let dot = ui.add_enabled_ui(!busy, |ui| {
                         let font=FontId::proportional(13.);
-                        let label=tr(status);
-                        let width=ui.painter().layout_no_wrap(label.to_owned(),font.clone(),text_color()).size().x+42.;
+                        let label=if status=="Настройка адаптера" {
+                            if ENGLISH.get() {"Setting up…"} else {"Настройка…"}
+                        } else {tr(status)};
+                        let width=if ui.available_width()<350. {42.}else{
+                            29. + widest_label(ui, &font, &["Не подключено", "Подключение…", "Подключено", "Отключение…", label]) + 14.
+                        };
                         let action=if ready {tr("Отключить")} else {tr("Подключить")};
                         let target=show.as_ref().map(|s|s.0.as_str()).unwrap_or_default();
-                        let (rect, response, hover) = control(ui, vec2(width, 36.0), &format!("{label}. {action} {target}"));
+                        let (rect, response, hover) = control(ui, vec2(width, 36.0), &format!("{}. {action} {target}",tr(status)));
                         let signal = if busy { Signal::Pending } else if ready {Signal::Online} else { Signal::Offline };
                         let tint = signal.color();
                         ui.painter().rect_filled(rect, 12, tint.gamma_multiply(0.10+0.08*hover));
-                        ui.painter().text(rect.left_center()+vec2(29.,0.),Align2::LEFT_CENTER,label,font,tint);
-                        signal.lamp(ui,rect.left_center()+vec2(15.,0.));
+                        if width>42. {ui.painter().text(rect.left_center()+vec2(29.,0.),Align2::LEFT_CENTER,label,font,tint);}
+                        signal.lamp(ui,if width>42.{rect.left_center()+vec2(15.,0.)}else{rect.center()});
                         response
                     }).inner.on_hover_ui(|ui| {
                         ui.label(RichText::new(tr(status)).strong());
@@ -197,16 +245,43 @@ impl Desktop {
                     if dot.clicked() {
                         self.toggle_header(last);
                     }
-                    if let Some((name,_,_,_,_))=&show {
-                        let space=(ui.available_width()-if notifying {250.} else {0.}).clamp(48.,214.);
+                    let background=self.setup_minimized && self.setup_pending();
+                    let reserve=if notifying {160.}else{0.}+if background{119.}else{0.};
+                    if let Some((name,_,_,_,_))=show.as_ref().filter(|_|ui.available_width()>reserve+62.) {
+                        let space=(ui.available_width()-reserve-12.).clamp(48.,214.);
                         let label=compact_name(ui.painter(),name,space.max(20.),13.);
                         ui.label(RichText::new(label).size(13.).color(if ready {mint()} else {text_color()}))
                           .on_hover_text(if ready {name.clone()}else if ENGLISH.get(){format!("Last connection · {name}")}else{format!("Последнее подключение · {name}")});
                     }
-                    slot = ui.available_rect_before_wrap();
-                    if !notifying && ui.available_width()>56. {
-                        ui.label(RichText::new(env!("CARGO_PKG_VERSION")).monospace().color(muted()));
+                if self.setup_minimized && self.setup_pending() {
+                    let step = self.setup_progress.stage();
+                    let kind = if self.awg_setup.is_some() {
+                        "AWG"
+                    } else if self.vless_host.is_some() {
+                        "VLESS"
+                    } else {
+                        "SSH"
+                    };
+                    let subscription = self
+                        .new_profile_editor
+                        .as_ref()
+                        .is_some_and(|e| e.draft.mode == Mode::Vless)
+                        && self.vless_host.is_none();
+                    let label = if subscription {
+                        tr("Загрузка подписки…").to_owned()
+                    } else if ENGLISH.get() {
+                        format!("Setup · {kind}  {step}/5")
+                    } else {
+                        format!("Установка · {kind}  {step}/5")
+                    };
+
+                    let width=if ui.available_width() < 370. {90.} else {190.};
+                    if ui.available_width()>=width {
+                        let compact=if width<170. {if subscription {"VLESS…".into()}else{format!("{kind} {step}/5")}}else{label.clone()};
+                        if compact_pill(ui,&compact,width,false).on_hover_text(label).clicked(){self.setup_minimized=false;}
                     }
+                }
+                    slot = ui.available_rect_before_wrap();
                 });
             });
         });
@@ -275,6 +350,7 @@ impl Desktop {
         divider(ui);
         let start = ui.cursor().top();
         self.tools.sidebar(ui, self.animate_connection);
+        self.settings_entry(ui);
         let tools_height = ui.cursor().top() - start;
         let key = ui.id().with("tools-height");
         ui.data_mut(|d| d.insert_temp(key, tools_height));
@@ -308,7 +384,20 @@ impl Desktop {
                 "Светлая тема"
             };
             let (rect, response) = toolbar_button(ui, theme_label);
-            paint_action_icon(ui, rect.center(), theme_label, text_color());
+            let light = animated_flag(ui, response.id.with("theme"), self.appearance.light, 0.16);
+            for (name, k) in [("Светлая тема", 1. - light), ("Тёмная тема", light)]
+            {
+                if k > 0. {
+                    icons::rotated(
+                        ui,
+                        rect.center(),
+                        name,
+                        text_color().gamma_multiply(k),
+                        0.,
+                        (1. - k) * 1.57,
+                    );
+                }
+            }
             if response.clicked() {
                 self.appearance.light = !self.appearance.light;
                 self.save_appearance();
@@ -323,6 +412,13 @@ impl Desktop {
         let mut select = None;
         let query = self.profile_search.trim().to_lowercase();
         let mut found = false;
+        let changes = RowChange::track(
+            ui,
+            ("profiles", &query),
+            entries
+                .iter()
+                .map(|p| egui::Id::new((p.adapter_id, &p.name))),
+        );
         for (index, profile) in entries.iter().enumerate() {
             if !query.is_empty()
                 && !profile.name.to_lowercase().contains(&query)
@@ -338,8 +434,23 @@ impl Desktop {
             let flux_active = false;
             let connected = flux_active
                 || self.client.active_profile.as_ref().and_then(|a| a.index) == Some(index);
+            let entering = if query.is_empty() {
+                changes.gap(ui, index, 56.);
+                changes.entering(index)
+            } else {
+                0.
+            };
             let (rect, response, hover) = control(ui, vec2(width, 50.), &profile.name);
+            if entering > 0. && selected && reveal {
+                response.request_focus();
+            }
             if selected && reveal {
+                if ui
+                    .data_mut(|d| d.remove_temp::<bool>(egui::Id::new("focus-next-profile")))
+                    .unwrap_or_default()
+                {
+                    response.request_focus();
+                }
                 response.scroll_to_me(None);
             }
             if response.clicked() {
@@ -366,11 +477,16 @@ impl Desktop {
             } else {
                 u8::from(selected) as f32
             };
-            let painter = ui.painter().with_clip_rect(rect);
+            let mut painter = ui.painter().with_clip_rect(rect);
+            painter.multiply_opacity(1. - 0.65 * entering);
             painter.rect(
                 rect,
                 10,
-                mix(mix(rail(), row(), hover), hover_color(), t),
+                mix(
+                    mix(mix(rail(), row(), hover), hover_color(), t),
+                    accent(),
+                    entering * 0.12,
+                ),
                 Stroke::new(1_f32, mix(border(), accent(), 0.65 * t)),
                 StrokeKind::Inside,
             );
@@ -379,7 +495,7 @@ impl Desktop {
             let name = compact_name(&painter, &profile.name, end - x, 14.);
             name_text(
                 &painter,
-                pos2(x, rect.top() + 16.),
+                pos2(x + entering * 6., rect.top() + 16.),
                 &name,
                 14.,
                 mix(muted(), text_color(), t),
@@ -400,7 +516,9 @@ impl Desktop {
             if admin {
                 draw_crown(ui, rect.right_bottom() + vec2(-16., -15.));
             }
+            let preferred = self.preferred_method(index);
             let flux_selected = flux_active
+                || (!selected && !connected && !matches!(preferred, home::Method::Profile(_)))
                 || (selected
                     && matches!(&self.server_view,Some((i,host,Technology::OpenFlux)) if *i==index && profile.matches_server(host)));
             let ssh_view =
@@ -417,7 +535,10 @@ impl Desktop {
                     Mode::SystemVpn
                 }
             } else {
-                profile.mode
+                match preferred {
+                    home::Method::Profile(mode) if !selected => mode,
+                    _ => profile.mode,
+                }
             };
             let method = if flux_selected {
                 Technology::OpenFlux
@@ -466,6 +587,9 @@ impl Desktop {
             );
         }
 
+        if query.is_empty() {
+            changes.gap(ui, entries.len(), 56.);
+        }
         if !found {
             ui.colored_label(muted(), tr("Профили не найдены"));
         }
@@ -523,7 +647,7 @@ impl Desktop {
             if result.is_ok() {
                 self.discard_routing();
                 self.profile_tab = ProfileTab::Connection;
-                self.server_view = None;
+                self.restore_method(index);
             }
             self.client.report(result, None);
         }
@@ -591,7 +715,18 @@ impl Desktop {
                         });
                     } else if current == native {
                         if ui
-                            .add_enabled_ui(!stopping, |ui| tunnel_switch(ui, active))
+                            .add_enabled_ui(!stopping, |ui| {
+                                tunnel_switch(
+                                    ui,
+                                    active,
+                                    active
+                                        && !self
+                                            .client
+                                            .tunnel
+                                            .as_ref()
+                                            .is_some_and(Connection::is_ready),
+                                )
+                            })
                             .inner
                             .clicked()
                         {
@@ -601,7 +736,18 @@ impl Desktop {
                         && ui
                             .add_enabled_ui(
                                 !stopping && (active || self.client.tunnel.is_none()),
-                                |ui| tunnel_switch(ui, active),
+                                |ui| {
+                                    tunnel_switch(
+                                        ui,
+                                        active,
+                                        active
+                                            && !self
+                                                .client
+                                                .tunnel
+                                                .as_ref()
+                                                .is_some_and(Connection::is_ready),
+                                    )
+                                },
                             )
                             .inner
                             .clicked()
@@ -654,6 +800,9 @@ impl Desktop {
             self.server_view = None;
             self.client.report(result, None);
         }
+        if choice == Some(native) {
+            self.remember_method(index, PreferredMethod::Native);
+        }
         let technology = choice.unwrap_or(current);
         screen_strip(
             ui,
@@ -689,7 +838,11 @@ impl Desktop {
                             mode = p.mode;
                         }
                         segments(ui, &mut mode, self.client.tunnel.is_none() && !stopping);
-                        self.server_ssh_socks = mode == Mode::Socks5;
+                        let socks = mode == Mode::Socks5;
+                        if !active && (choice == Some(Ssh) || self.server_ssh_socks != socks) {
+                            self.server_ssh_socks = socks;
+                            self.remember_method(index, PreferredMethod::LinkedSsh { socks });
+                        }
                         detail_row(ui, "Сервер SSH", &host);
                         detail_row(
                             ui,
@@ -717,9 +870,23 @@ impl Desktop {
                         return;
                     }
                     OpenFlux => {
+                        #[cfg(windows)]
+                        let previous = self.openflux.socks;
                         ui.add_enabled_ui(!self.access_panel.services.changing(), |ui| {
                             self.openflux.for_profile(ui, &mut self.client, owner);
                         });
+                        #[cfg(windows)]
+                        if (choice == Some(OpenFlux) || self.openflux.socks != previous)
+                            && self.client.tunnel.is_none()
+                            && self.openflux.target(&self.client, &host).is_some()
+                        {
+                            self.remember_method(
+                                index,
+                                PreferredMethod::OpenFlux {
+                                    socks: self.openflux.socks,
+                                },
+                            );
+                        }
                         self.access_panel.section(ui, &mut self.client);
                         return;
                     }
@@ -910,8 +1077,9 @@ impl Desktop {
                 |ui| {
                     let mut mode = self.client.draft.mode;
                     if standalone {
+                        let controls = tunnel_switch_width(ui) + 60.;
                         let (rect, resp) = ui.allocate_exact_size(
-                            vec2(ui.available_width() - 210., 46.),
+                            vec2((ui.available_width() - controls).max(0.), 46.),
                             Sense::hover(),
                         );
                         let title = &self.client.draft.name;
@@ -947,7 +1115,18 @@ impl Desktop {
                         }
                         if !managed
                             && ui
-                                .add_enabled_ui(!stopping, |ui| tunnel_switch(ui, selected_on))
+                                .add_enabled_ui(!stopping, |ui| {
+                                    tunnel_switch(
+                                        ui,
+                                        selected_on,
+                                        selected_on
+                                            && !self
+                                                .client
+                                                .tunnel
+                                                .as_ref()
+                                                .is_some_and(Connection::is_ready),
+                                    )
+                                })
                                 .inner
                                 .clicked()
                         {

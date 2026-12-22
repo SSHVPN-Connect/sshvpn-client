@@ -1,6 +1,7 @@
 use super::*;
 impl Desktop {
     pub(super) fn check_for_update(&mut self, automatic: bool) {
+        self.update_feedback = None;
         self.update = Some(UpdateJob::Check {
             automatic,
             worker: thread::spawn(crate::updater::check),
@@ -111,24 +112,43 @@ impl Desktop {
                 if let Some(UpdateJob::Download(_, status)) = &self.update {
                     let progress = *status.lock().unwrap();
                     ui.horizontal(|ui| {
-                        ui.spinner();
+                        crate::ui::activity(ui);
                         if progress.verifying {
                             ui.label(tr("Проверяем SHA-256…"));
                         } else if progress.attempt == 0 {
                             ui.label(tr("Проверяем релиз…"));
                         } else {
                             let source = if progress.api { "GitHub API" } else { "GitHub" };
-                            ui.label(format!(
-                                "{} · {source} · {}/3",
-                                tr("Попытка"),
-                                progress.attempt
-                            ));
+                            let label = if progress.attempt == 1 {
+                                if ENGLISH.get() {
+                                    "Downloading…".into()
+                                } else {
+                                    "Скачиваем…".into()
+                                }
+                            } else {
+                                format!("{} {}/3", tr("Попытка"), progress.attempt)
+                            };
+                            ui.label(label).on_hover_text(source);
                         }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.monospace(format!("{}%", progress.percent));
+                        });
                     });
+                    let goal = progress.percent.min(100) as f32 / 100.;
+                    let shown = if motion_enabled(ctx) {
+                        ctx.animate_value_with_time(
+                            ui.id().with(("download", progress.attempt, progress.api)),
+                            goal,
+                            0.16,
+                        )
+                        .min(goal)
+                    } else {
+                        goal
+                    };
                     ui.add(
-                        egui::ProgressBar::new(progress.percent as f32 / 100.0)
+                        egui::ProgressBar::new(shown)
                             .fill(mint())
-                            .text(format!("{}%", progress.percent)),
+                            .desired_height(6.),
                     );
                     return (false, false);
                 }
@@ -174,6 +194,9 @@ impl Desktop {
                 let result = worker
                     .join()
                     .unwrap_or_else(|_| Err("Проверка обновлений остановилась.".into()));
+                if !automatic && !matches!(&result, Ok(Some(_))) {
+                    self.update_feedback = Some((ctx.input(|i| i.time), result.is_ok()));
+                }
                 match result {
                     Ok(Some((version, notes))) => {
                         self.release_notes = notes;
@@ -183,7 +206,7 @@ impl Desktop {
                         self.client
                             .report(Ok(()), Some("Установлена последняя версия."));
                     }
-                    Err(_) if cfg!(target_os = "macos") && automatic => {}
+                    Err(_) if automatic => {}
                     Err(error) => self.client.report(Err(error), None),
                     Ok(None) => {}
                 }
