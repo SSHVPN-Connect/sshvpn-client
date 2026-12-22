@@ -653,7 +653,7 @@ impl Desktop {
         }
     }
 
-    fn technology_panel(&mut self, ui: &mut Ui, index: usize, owner: usize, viewport_bottom: f32) {
+    fn technology_panel(&mut self, ui: &mut Ui, index: usize, owner: usize) {
         use Technology::*;
         let host = self.client.profiles.at(owner).connection.server.clone();
         let native = match self.client.profiles.entries[index].mode {
@@ -821,7 +821,7 @@ impl Desktop {
                     return;
                 }
                 if technology == native || activate_login {
-                    self.profile_body(ui, viewport_bottom, true);
+                    self.profile_body(ui, true);
                     return;
                 }
                 let mode = match technology {
@@ -897,7 +897,7 @@ impl Desktop {
                 } else {
                     self.server_view = None;
                 }
-                self.profile_body(ui, viewport_bottom, true);
+                self.profile_body(ui, true);
             },
         );
     }
@@ -946,7 +946,7 @@ impl Desktop {
         }
     }
 
-    pub(super) fn dashboard(&mut self, ui: &mut Ui, viewport_bottom: f32) {
+    pub(super) fn dashboard(&mut self, ui: &mut Ui) {
         if self.client.profiles.entries.is_empty() {
             ui.heading(tr("Профили"));
             ui.colored_label(
@@ -972,13 +972,11 @@ impl Desktop {
             "profile",
             self.client.profiles.selected.unwrap_or_default(),
             |ui| {
-                let viewport_bottom =
-                    viewport_bottom - server_access::Access::reserved_height(&self.client);
                 if let Some((i, owner)) = managed {
-                    self.technology_panel(ui, i, owner, viewport_bottom);
+                    self.technology_panel(ui, i, owner);
                 } else {
                     self.server_view = None;
-                    self.profile_body(ui, viewport_bottom, false);
+                    self.profile_body(ui, false);
                 }
                 self.access_panel.section(ui, &mut self.client);
             },
@@ -1021,7 +1019,7 @@ impl Desktop {
         }
     }
 
-    fn profile_body(&mut self, ui: &mut Ui, viewport_bottom: f32, managed: bool) {
+    fn profile_body(&mut self, ui: &mut Ui, managed: bool) {
         use crate::invite_ui::Operation;
         if let Some(i) = self.client.profiles.selected {
             self.method_variants(ui, i, managed);
@@ -1213,8 +1211,6 @@ impl Desktop {
                         .iter()
                         .position(|(tab, _, _)| *tab == self.profile_tab)
                         .unwrap_or_default();
-                    // Reserve the card's inner padding and the bottom window gutter.
-                    let body_height = (viewport_bottom - ui.cursor().top() - 16.0 - 20.0).max(0.0);
                     screen_strip(ui, "profile-tab", selected_tab, true, |ui, preview| {
                         if preview.is_some() {
                             if let Some(owner) = &awg_owner {
@@ -1223,9 +1219,6 @@ impl Desktop {
                                 self.access.preview_users(ui);
                             }
                             return;
-                        }
-                        if self.profile_tab != ProfileTab::Connection {
-                            ui.set_min_height(body_height);
                         }
                         match self.profile_tab {
                             ProfileTab::Connection if selected.is_some() => {

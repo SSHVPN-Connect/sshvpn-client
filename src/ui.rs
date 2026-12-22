@@ -841,7 +841,6 @@ impl Desktop {
                     );
                     main.set_clip_rect(content);
                     screen_body(&mut main, "page", self.tools.page.into(), |ui| {
-                        let viewport_bottom = content.bottom();
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
@@ -851,7 +850,7 @@ impl Desktop {
                                         ui.set_min_width(ui.available_width());
                                         ui.spacing_mut().item_spacing = vec2(8., 8.);
                                         if self.tools.page == 0 {
-                                            self.dashboard(ui, viewport_bottom);
+                                            self.dashboard(ui);
                                         } else if self.tools.page == settings::PAGE {
                                             self.settings(ui);
                                         } else {

@@ -38,14 +38,6 @@ impl Access {
         p.endpoint()
     }
 
-    pub(super) fn reserved_height(client: &Client) -> f32 {
-        if Self::host(client).is_some() {
-            HEADER + 2. * (f32::from(PADDING) + 1.) + GAP + 8.
-        } else {
-            0.
-        }
-    }
-
     pub(super) fn section(&mut self, ui: &mut Ui, client: &mut Client) {
         let Some(index) = client.profiles.selected else {
             // Saved SSH logins are still available in the setup wizard.

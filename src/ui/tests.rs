@@ -2474,3 +2474,28 @@ fn switch_waits_for_ready_and_reverses_without_motion() {
     assert!(off < middle && middle < on);
     assert_eq!(off, draw(false, false));
 }
+
+#[test]
+fn scrolling_does_not_stretch_profile_cards() {
+    for tab in [ProfileTab::Users, ProfileTab::Routing] {
+        let ctx = egui::Context::default();
+        let mut d = layout_fixture(&ctx);
+        d.profile_tab = tab;
+        let mut measure = |scroll: f32| {
+            let mut height = 0.;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let bounds = Rect::from_min_size(pos2(0., -scroll), vec2(768., 2000.));
+                    let mut body = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
+                    d.dashboard(&mut body);
+                    height = body.min_rect().height();
+                });
+            });
+            height
+        };
+        measure(0.);
+        let top = measure(0.);
+        let scrolled = measure(450.);
+        assert!(top > 100. && (top - scrolled).abs() < 1., "{top} vs {scrolled}");
+    }
+}
