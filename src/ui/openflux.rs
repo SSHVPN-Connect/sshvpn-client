@@ -11,46 +11,17 @@ fn l(ru: &'static str, en: &'static str) -> &'static str {
     }
 }
 
-pub(super) fn eligible(p: &SavedProfile) -> bool {
-    manages_server(p) && (p.encrypted_secret.is_some() || p.authentication == Authentication::Key)
-}
 fn linked(p: &SavedProfile) -> bool {
-    manages_server(p) && p.openflux_host.as_deref() == Some(&p.connection.server)
-}
-
-// A VPN secret authenticates a peer, never an administrative SSH session.
-// Resolve the selected profile to its existing SSH owner without copying credentials.
-fn resolve_owner<'a>(
-    entries: impl Iterator<Item = &'a SavedProfile>,
-    p: &SavedProfile,
-    index: usize,
-) -> Option<usize> {
-    if eligible(p) {
-        return Some(index);
-    }
-    if p.subscription.is_some() || !matches!(p.mode, Mode::Awg | Mode::Vless) {
-        return None;
-    }
-    let host = p.endpoint()?;
-    entries
-        .enumerate()
-        .filter(|(_, q)| eligible(q) && same_server(&q.connection.server, host))
-        .map(|(i, _)| i)
-        .last()
-}
-
-#[cfg(test)]
-fn owner_index(entries: &[SavedProfile], index: usize) -> Option<usize> {
-    resolve_owner(entries.iter(), entries.get(index)?, index)
-}
-
-pub(super) fn profile_owner(profiles: &crate::Profiles, index: usize) -> Option<usize> {
-    resolve_owner(profiles.all(), profiles.entries.get(index)?, index)
+    p.manages_server() && p.openflux_host.as_deref() == Some(&p.connection.server)
 }
 
 #[cfg(test)]
 fn candidate(entries: &[SavedProfile], index: usize) -> Option<usize> {
-    let owner = owner_index(entries, index)?;
+    let profiles = crate::Profiles {
+        entries: entries.to_vec(),
+        ..Default::default()
+    };
+    let owner = profiles.server_owner(index)?;
     let server = &entries[owner].connection.server;
     (!entries
         .iter()
@@ -77,7 +48,7 @@ fn request(
     document: String,
     progress: Option<crate::invites::SetupProgress>,
 ) -> Result<Status, String> {
-    if !eligible(&profile) {
+    if !profile.has_server_access() {
         return Err("OpenFlux: SSH root required".into());
     }
     let data = serde_json::json!({"host":profile.connection.server.trim_matches(['[',']']),"action":action,"document":document});
@@ -282,7 +253,12 @@ impl Panel {
     }
 
     pub(super) fn for_profile(&mut self, ui: &mut Ui, client: &mut Client, index: usize) {
-        if client.profiles.all().nth(index).is_some_and(eligible) {
+        if client
+            .profiles
+            .all()
+            .nth(index)
+            .is_some_and(SavedProfile::has_server_access)
+        {
             self.render(ui, client, index);
         }
     }
@@ -612,21 +588,6 @@ pub(super) fn connect(client: &mut Client, i: usize, socks: bool) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn only_admin_with_credentials_can_be_added() {
-        let mut p = SavedProfile::default();
-        p.connection.user = "root".into();
-        assert!(!eligible(&p));
-        p.authentication = Authentication::Key;
-        assert!(eligible(&p));
-        p.mode = Mode::Awg;
-        assert!(!eligible(&p));
-        p.mode = Mode::Vless;
-        assert!(!eligible(&p));
-        p.mode = Mode::Socks5;
-        p.connection.user = "guest".into();
-        assert!(!eligible(&p));
-    }
     #[test]
     fn membership_survives_reload_but_does_not_follow_changed_server() {
         let mut p = SavedProfile::default();

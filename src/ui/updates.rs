@@ -47,7 +47,16 @@ impl Desktop {
                         StrokeKind::Inside,
                     );
                     paint_action_icon(ui, mark.center(), "Загрузить обновление", mint());
-                    ui.heading(RichText::new(tr("Доступно обновление")).size(19.0).strong());
+                    let heading = if downloading {
+                        if ENGLISH.get() {
+                            "Updating app"
+                        } else {
+                            "Обновляем приложение"
+                        }
+                    } else {
+                        tr("Доступно обновление")
+                    };
+                    ui.heading(RichText::new(heading).size(19.0).strong());
                 });
                 ui.add_space(10.0);
                 surface(rail(), 10, 11).show(ui, |ui| {
@@ -111,31 +120,31 @@ impl Desktop {
                 }
                 if let Some(UpdateJob::Download(_, status)) = &self.update {
                     let progress = *status.lock().unwrap();
-                    ui.horizontal(|ui| {
-                        crate::ui::activity(ui);
-                        if progress.verifying {
-                            ui.label(tr("Проверяем SHA-256…"));
-                        } else if progress.attempt == 0 {
-                            ui.label(tr("Проверяем релиз…"));
-                        } else {
-                            let source = if progress.api { "GitHub API" } else { "GitHub" };
-                            let label = if progress.attempt == 1 {
-                                if ENGLISH.get() {
-                                    "Downloading…".into()
-                                } else {
-                                    "Скачиваем…".into()
-                                }
+                    let en = ENGLISH.get();
+                    let (step, label) = if progress.verifying {
+                        (3, tr("Проверяем SHA-256…").to_owned())
+                    } else if progress.attempt == 0 {
+                        (1, tr("Проверяем релиз…").to_owned())
+                    } else if progress.attempt > 1 {
+                        (2, format!("{} {}/3", tr("Попытка"), progress.attempt))
+                    } else {
+                        (
+                            2,
+                            if en {
+                                "Downloading…"
                             } else {
-                                format!("{} {}/3", tr("Попытка"), progress.attempt)
-                            };
-                            ui.label(label).on_hover_text(source);
-                        }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.monospace(format!("{}%", progress.percent));
-                        });
-                    });
+                                "Скачиваем…"
+                            }
+                            .to_owned(),
+                        )
+                    };
+                    let counter = if en {
+                        format!("Step {step} of 3")
+                    } else {
+                        format!("Этап {step} из 3")
+                    };
                     let goal = progress.percent.min(100) as f32 / 100.;
-                    let shown = if motion_enabled(ctx) {
+                    let shown = if motion_enabled(ctx) && !progress.verifying {
                         ctx.animate_value_with_time(
                             ui.id().with(("download", progress.attempt, progress.api)),
                             goal,
@@ -145,11 +154,21 @@ impl Desktop {
                     } else {
                         goal
                     };
-                    ui.add(
-                        egui::ProgressBar::new(shown)
-                            .fill(mint())
-                            .desired_height(6.),
+                    let response = segmented_progress(
+                        ui,
+                        if en {
+                            "Installer"
+                        } else {
+                            "Установщик"
+                        },
+                        &format!("{}%", progress.percent.min(100)),
+                        ProgressFill::Download(shown),
+                        &label,
+                        &counter,
                     );
+                    if step == 2 {
+                        response.on_hover_text(if progress.api { "GitHub API" } else { "GitHub" });
+                    }
                     return (false, false);
                 }
                 if let Some(reason) = blocked {

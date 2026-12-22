@@ -92,7 +92,7 @@ impl Services {
     }
 
     fn start(&mut self, p: &SavedProfile, action: Action, target: String) {
-        if self.busy() || !openflux::eligible(p) {
+        if self.busy() || !p.has_server_access() {
             return;
         }
         let profile = p.clone();

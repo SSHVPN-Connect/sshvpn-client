@@ -33,11 +33,6 @@ impl SavedProfile {
     pub(crate) fn matches_server(&self, host: &str) -> bool {
         self.endpoint().is_some_and(|s| same_server(s, host))
     }
-    fn login(&self) -> bool {
-        matches!(self.mode, Mode::SystemVpn | Mode::Socks5)
-            && self.connection.user == "root"
-            && !self.connection.is_invited()
-    }
     fn device(&self) -> bool {
         matches!(self.mode, Mode::Awg | Mode::Vless) && self.subscription.is_none()
     }
@@ -47,7 +42,7 @@ impl Profiles {
     pub(crate) fn server_slot(&self, host: &str) -> Option<usize> {
         self.entries
             .iter()
-            .position(|p| (p.login() || p.device()) && p.matches_server(host))
+            .position(|p| (p.manages_server() || p.device()) && p.matches_server(host))
     }
 
     // Only device configurations are nested. SSH secrets stay in the existing vault.
@@ -111,7 +106,7 @@ impl Profiles {
     pub(crate) fn group_servers(&mut self) -> bool {
         let hosts: Vec<_> = self
             .all()
-            .filter(|p| p.login())
+            .filter(|p| p.manages_server())
             .map(|p| p.connection.server.clone())
             .collect();
         let mut changed = false;
@@ -122,11 +117,11 @@ impl Profiles {
             let name = self.entries[first].name.clone();
             for i in ((first + 1)..self.entries.len()).rev() {
                 let p = &self.entries[i];
-                if !p.matches_server(&host) || !(p.login() || p.device()) {
+                if !p.matches_server(&host) || !(p.manages_server() || p.device()) {
                     continue;
                 }
                 let active = self.selected == Some(i);
-                if p.login() && self.entries[first].login() {
+                if p.manages_server() && self.entries[first].manages_server() {
                     continue;
                 }
                 if active {
@@ -136,7 +131,7 @@ impl Profiles {
                 let mut other = self.entries.remove(i);
                 let base = &mut self.entries[first];
                 base.methods.append(&mut other.methods);
-                if other.login() {
+                if other.manages_server() {
                     self.servers.push(other);
                 } else {
                     base.methods.push(other);
@@ -204,8 +199,8 @@ mod tests {
             assert!(current.mode == mode);
             assert_eq!(current.adapter_id, Some(91));
             assert_eq!(current.name, "Home");
-            assert_eq!(p.all().filter(|q| q.login()).count(), 1);
-            let login = p.all().find(|q| q.login()).unwrap();
+            assert_eq!(p.all().filter(|q| q.manages_server()).count(), 1);
+            let login = p.all().find(|q| q.manages_server()).unwrap();
             assert_eq!(login.openflux_secret, Some(vec![11]));
             assert_eq!(login.connection.key, "test-private-key");
             for (method, key) in [(Mode::Awg, 1), (Mode::Vless, 2)] {
@@ -244,7 +239,7 @@ mod tests {
         };
         p.attach_method(owner(), device(Mode::Awg, 2), Some(0));
         assert_eq!(p.entries.len(), 1);
-        assert!(p.entries[0].login());
+        assert!(p.entries[0].manages_server());
         assert_eq!(p.entries[0].methods.len(), 1);
         assert_eq!(p.issued_awg[0].encrypted_secret, Some(vec![9]));
     }

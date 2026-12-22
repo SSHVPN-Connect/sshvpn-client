@@ -333,29 +333,6 @@ struct Appearance {
     recent_nodes: Vec<u64>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum ProfileGroup {
-    Ssh,
-    Awg,
-    Vless,
-}
-
-impl ProfileGroup {
-    fn of(mode: Mode) -> Self {
-        match mode {
-            Mode::SystemVpn | Mode::Socks5 => Self::Ssh,
-            Mode::Awg => Self::Awg,
-            Mode::Vless => Self::Vless,
-        }
-    }
-}
-
-fn manages_server(profile: &crate::SavedProfile) -> bool {
-    ProfileGroup::of(profile.mode) == ProfileGroup::Ssh
-        && profile.connection.user == "root"
-        && !profile.connection.is_invited()
-}
-
 fn draw_crown(ui: &Ui, center: egui::Pos2) {
     paint_action_icon(ui, center, "Владелец", palette(0xffd77a, 0x905900));
 }
@@ -673,7 +650,7 @@ impl Desktop {
                 .filter(|m| matches!(m, Mode::SystemVpn | Mode::Socks5))
             {
                 if let Some((index, owner)) = last
-                    .and_then(|i| openflux::profile_owner(&self.client.profiles, i).map(|o| (i, o)))
+                    .and_then(|i| self.client.profiles.server_owner(i).map(|o| (i, o)))
                     .filter(|(i, o)| i != o)
                 {
                     if self.guard_routing() {

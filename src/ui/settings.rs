@@ -158,10 +158,10 @@ impl Desktop {
             (width - 16.) / 3.,
             (ui.ctx().screen_rect().height() * 0.16).clamp(82., 136.),
         );
-        for row in 0..3 {
+        for (row, scenes) in SCENES.chunks(3).enumerate() {
             ui.horizontal(|ui| {
-                for i in row * 3..row * 3 + 3 {
-                    let (ru, en) = SCENES[i];
+                for (column, &(ru, en)) in scenes.iter().enumerate() {
+                    let i = row * 3 + column;
                     let title = label(ru, en);
                     let (r, response) = option(ui, size, title, i == scene);
                     if response.clicked() {

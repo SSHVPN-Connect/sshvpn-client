@@ -430,7 +430,7 @@ fn tracked_request(
     args: serde_json::Value,
     progress: Option<crate::invites::SetupProgress>,
 ) -> Result<Reply, String> {
-    if !manages_server(owner) {
+    if !owner.manages_server() {
         return Err("AWG: требуется SSH-профиль root.".into());
     }
     let payload = STANDARD.encode(args.to_string());

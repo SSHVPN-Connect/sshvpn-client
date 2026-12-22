@@ -546,65 +546,90 @@ pub(crate) fn install_progress(ui: &mut Ui, job: &crate::invites::SetupProgress,
     let secs = job.started.elapsed().as_secs();
     let waiting = secs >= 45;
     ui.ctx().request_repaint_after(Duration::from_millis(500));
+    let stage = if en { eng } else { ru };
+    let label = match (waiting, en) {
+        (true, true) => "Waiting for server…",
+        (true, false) => "Ждём ответ сервера…",
+        _ => stage,
+    };
+    let counter = if en {
+        format!("Step {step} of 5")
+    } else {
+        format!("Этап {step} из 5")
+    };
+    segmented_progress(
+        ui,
+        title,
+        &format!("{:02}:{:02}", secs / 60, secs % 60),
+        ProgressFill::Stage(step),
+        label,
+        &counter,
+    )
+    .on_hover_text(stage);
+}
+
+pub(super) enum ProgressFill {
+    Stage(u8),
+    Download(f32),
+}
+
+pub(super) fn segmented_progress(
+    ui: &mut Ui,
+    title: &str,
+    value: &str,
+    progress: ProgressFill,
+    label: &str,
+    counter: &str,
+) -> Response {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).size(16.).strong());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(
-                RichText::new(format!("{:02}:{:02}", secs / 60, secs % 60))
-                    .monospace()
-                    .color(muted()),
-            );
+            ui.label(RichText::new(value).monospace().color(muted()));
         });
     });
     ui.add_space(9.);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.), Sense::hover());
     let w = (r.width() - 16.) / 5.;
+    let units = match progress {
+        ProgressFill::Stage(step) => f32::from(step.saturating_sub(1)),
+        ProgressFill::Download(fraction) => fraction.clamp(0., 1.) * 5.,
+    };
+    let pulse = if units < 5. && motion_enabled(ui.ctx()) {
+        ui.ctx().request_repaint_after(Duration::from_millis(33));
+        (ui.input(|i| i.time) * std::f64::consts::TAU / 1.4).cos() as f32
+    } else {
+        0.
+    };
     for i in 0..5_u8 {
         let start = r.min + vec2(f32::from(i) * (w + 4.), 0.);
-        let completed = animated_flag(ui, ui.id().with(("install-step", i)), i + 1 < step, 0.16);
-        let fill = if i + 1 < step {
+        let part = (units - f32::from(i)).clamp(0., 1.);
+        let completed = animated_flag(ui, ui.id().with(("progress-step", i)), part >= 1., 0.16);
+        let fill = if part >= 1. {
             mix(accent_fill(), row(), 0.42 * (1. - completed))
-        } else if i + 1 == step {
-            {
-                let pulse = if motion_enabled(ui.ctx()) {
-                    ui.ctx().request_repaint_after(Duration::from_millis(33));
-                    (ui.input(|i| i.time) * std::f64::consts::TAU / 1.4).cos() as f32
-                } else {
-                    0.
-                };
-                mix(accent_fill(), row(), 0.42 + 0.16 * pulse)
-            }
+        } else if units >= f32::from(i) {
+            mix(accent_fill(), row(), 0.42 + 0.16 * pulse)
         } else {
             border()
         };
         ui.painter()
             .rect_filled(Rect::from_min_size(start, vec2(w, 6.)), 3, fill);
+        if part > 0. && part < 1. {
+            ui.painter().rect_filled(
+                Rect::from_min_size(start, vec2(w * part, 6.)),
+                3,
+                accent_fill(),
+            );
+        }
     }
     ui.add_space(8.);
     ui.horizontal(|ui| {
-        let label = if waiting {
-            if en {
-                "Waiting for server…"
-            } else {
-                "Ждём ответ сервера…"
-            }
-        } else if en {
-            eng
-        } else {
-            ru
-        };
-        status_light(ui, Signal::Pending, label).on_hover_text(if en { eng } else { ru });
+        let response = status_light(ui, Signal::Pending, label);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.colored_label(
-                muted(),
-                if en {
-                    format!("Step {step} of 5")
-                } else {
-                    format!("Этап {step} из 5")
-                },
-            );
+            ui.colored_label(muted(), counter);
         });
-    });
+        response
+    })
+    .inner
 }
 
 pub(crate) fn badge(ui: &mut Ui, label: &str, active: bool) -> Response {

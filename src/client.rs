@@ -248,9 +248,49 @@ impl Client {
             self.ensure_saved()?;
             let mut updated = self.profiles.clone();
             updated.selected = index;
-            self.store(updated)?;
-            self.load_selection();
+            self.store_selection(updated)?;
         }
+        Ok(())
+    }
+
+    pub(crate) fn remember_method(
+        &mut self,
+        index: usize,
+        preferred: crate::profiles::PreferredMethod,
+    ) -> Result<(), String> {
+        if self.profiles.entries[index].preferred == Some(preferred) {
+            return Ok(());
+        }
+        let mut updated = self.profiles.clone();
+        updated.entries[index].preferred = Some(preferred);
+        self.store(updated)?;
+        if self.profiles.selected == Some(index) {
+            self.draft.preferred = Some(preferred);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn select_method(
+        &mut self,
+        index: usize,
+        method: crate::profiles::ConnectionMethod,
+        flux_available: bool,
+        unavailable: &str,
+    ) -> Result<(), String> {
+        if !self.can_edit_profile(index) || self.tunnel.is_some() {
+            return Err(unavailable.into());
+        }
+        self.ensure_saved()?;
+        let mut updated = self.profiles.clone();
+        updated
+            .select_method(index, method, flux_available)
+            .ok_or(unavailable)?;
+        self.store_selection(updated)
+    }
+
+    pub(crate) fn store_selection(&mut self, updated: Profiles) -> Result<(), String> {
+        self.store(updated)?;
+        self.load_selection();
         Ok(())
     }
 

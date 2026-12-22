@@ -913,7 +913,7 @@ impl Tools {
         let admins = client
             .profiles
             .all()
-            .filter(|p| manages_server(p))
+            .filter(|p| p.manages_server())
             .collect::<Vec<_>>();
         let mut start = false;
         ui.add_enabled_ui(!busy,|ui|{

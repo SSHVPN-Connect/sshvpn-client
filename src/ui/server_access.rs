@@ -15,24 +15,6 @@ pub(super) struct Access {
     pub(super) services: services::Services,
 }
 
-fn login_index(client: &Client, index: usize) -> Option<usize> {
-    let p = client.profiles.entries.get(index)?;
-    if p.connection.is_invited() || p.subscription.is_some() {
-        return None;
-    }
-    if matches!(p.mode, Mode::SystemVpn | Mode::Socks5) {
-        return Some(index);
-    }
-    openflux::profile_owner(&client.profiles, index).or_else(|| {
-        let host = p.endpoint()?;
-        client.profiles.all().position(|login| {
-            matches!(login.mode, Mode::SystemVpn | Mode::Socks5)
-                && !login.connection.is_invited()
-                && login.matches_server(host)
-        })
-    })
-}
-
 impl Access {
     pub(super) fn section(&mut self, ui: &mut Ui, client: &mut Client) {
         let Some(index) = client.profiles.selected else {
@@ -55,7 +37,7 @@ impl Access {
         let Some(host) = p.endpoint().map(str::to_owned) else {
             return;
         };
-        let login = login_index(client, index);
+        let login = client.profiles.login_index(index);
         let id = ui.make_persistent_id(("server-management", client.profiles.selected, &host));
         let mut state =
             egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
@@ -181,7 +163,7 @@ impl Access {
             });
         });
         ui.add_space(6.);
-        if let Some(p) = owner.filter(|p| openflux::eligible(p)) {
+        if let Some(p) = owner.filter(|p| p.has_server_access()) {
             self.services.show(ui, p, connected);
         } else {
             ui.strong(lang("Установленные службы", "Installed services"));
@@ -232,7 +214,7 @@ impl Access {
                             if let Some(i) = client
                                 .profiles
                                 .selected
-                                .and_then(|selected| login_index(client, selected))
+                                .and_then(|selected| client.profiles.login_index(selected))
                             {
                                 self.services.refresh(client.profiles.at(i));
                             }
@@ -281,7 +263,7 @@ fn save_credentials(
         old.authentication = p.authentication;
         old.encrypted_secret = p.encrypted_secret;
     } else {
-        if !manages_server(&p) {
+        if !p.manages_server() {
             return Err(lang("Для управления нужен root.", "Root access required.").into());
         }
         updated.remember_owner(p);
@@ -311,7 +293,7 @@ mod tests {
         c.profiles.servers = vec![other, owner.clone()];
         c.profiles.entries[0].mode = Mode::Awg;
         c.profiles.entries[0].connection.server = "home.example.com:5566".into();
-        let i = login_index(c, 0).unwrap();
+        let i = c.profiles.login_index(0).unwrap();
         assert_eq!(i, 2);
         let root = tempfile::tempdir().unwrap();
         c.directory = Ok(root.path().to_owned());

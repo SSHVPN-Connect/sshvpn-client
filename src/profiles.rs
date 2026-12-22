@@ -1,4 +1,7 @@
+mod access;
 mod methods;
+mod selection;
+pub(crate) use selection::ConnectionMethod;
 mod vault;
 use crate::tunnel::Profile;
 pub(crate) use methods::same_server;

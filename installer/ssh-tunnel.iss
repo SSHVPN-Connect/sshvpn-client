@@ -72,7 +72,7 @@ Source: "..\assets\fonts\Inter-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignor
 Source: "..\assets\fonts\IBMPlexMono-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
-Name: "{commonprograms}\SSH Tunnel"; Filename: "{app}\ssh-tunnel.exe"; WorkingDir: "{app}"; IconFilename: "{app}\ssh-tunnel.exe"; AppUserModelID: "SSHVPNConnect.SSHTunnel"
+Name: "{commonprograms}\22 SSH Tunnel"; Filename: "{app}\ssh-tunnel.exe"; WorkingDir: "{app}"; IconFilename: "{app}\ssh-tunnel.exe"; AppUserModelID: "SSHVPNConnect.SSHTunnel"
 Name: "{commondesktop}\SSH Tunnel"; Filename: "{app}\ssh-tunnel.exe"; WorkingDir: "{app}"; IconFilename: "{app}\ssh-tunnel.exe"; AppUserModelID: "SSHVPNConnect.SSHTunnel"
 
 [Run]
@@ -80,6 +80,7 @@ Filename: "{app}\ssh-tunnel.exe"; Description: "{cm:LaunchProgram,SSH Tunnel}"; 
 Filename: "{app}\ssh-tunnel.exe"; Flags: nowait runasoriginaluser; Check: RestartFromUpdate
 
 [InstallDelete]
+Type: files; Name: "{commonprograms}\SSH Tunnel.lnk"
 Type: files; Name: "{app}\media-check\manifest.json"
 Type: files; Name: "{app}\media-check\voice.js"
 Type: files; Name: "{app}\media-check\worker.js"

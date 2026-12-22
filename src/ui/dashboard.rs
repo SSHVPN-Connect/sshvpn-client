@@ -456,7 +456,7 @@ impl Desktop {
             if response.clicked() {
                 select = Some(index);
             }
-            let admin = openflux::profile_owner(&self.client.profiles, index).is_some();
+            let admin = self.client.profiles.server_owner(index).is_some();
             response.on_hover_ui(|ui| {
                 ui.set_max_width(360.);
                 ui.add(egui::Label::new(RichText::new(&profile.name).strong()).wrap());
@@ -793,10 +793,7 @@ impl Desktop {
         if activate_login {
             let mut updated = self.client.profiles.clone();
             updated.activate_login(index, owner - updated.entries.len());
-            let result = self.client.store(updated);
-            if result.is_ok() {
-                self.client.load_selection();
-            }
+            let result = self.client.store_selection(updated);
             self.server_view = None;
             self.client.report(result, None);
         }
@@ -912,9 +909,8 @@ impl Desktop {
         }
         let mut updated = self.client.profiles.clone();
         updated.activate_method(index, slot);
-        let result = self.client.store(updated);
+        let result = self.client.store_selection(updated);
         if result.is_ok() {
-            self.client.load_selection();
             self.discard_routing();
             self.profile_tab = ProfileTab::Connection;
         }
@@ -968,9 +964,11 @@ impl Desktop {
             }
             return;
         }
-        let managed = self.client.profiles.selected.and_then(|i| {
-            openflux::profile_owner(&self.client.profiles, i).map(|owner| (i, owner))
-        });
+        let managed = self
+            .client
+            .profiles
+            .selected
+            .and_then(|i| self.client.profiles.server_owner(i).map(|owner| (i, owner)));
         screen_body(
             ui,
             "profile",
@@ -1043,19 +1041,21 @@ impl Desktop {
                 .profiles
                 .all()
                 .filter(|p| {
-                    manages_server(p) && p.connection.server.eq_ignore_ascii_case(&peer.host)
+                    p.manages_server() && p.connection.server.eq_ignore_ascii_case(&peer.host)
                 })
                 .last()
                 .cloned()
         });
         let can_manage = awg_owner.is_some()
-            || selected.is_some_and(|i| manages_server(&self.client.profiles.entries[i]));
+            || selected.is_some_and(|i| self.client.profiles.entries[i].manages_server());
         if !can_manage && self.profile_tab == ProfileTab::Users {
             self.profile_tab = ProfileTab::Connection;
         }
         let owner = selected.and_then(|index| {
             let profile = &self.client.profiles.entries[index];
-            manages_server(profile).then(|| profile.connection.server.trim().to_ascii_lowercase())
+            profile
+                .manages_server()
+                .then(|| profile.connection.server.trim().to_ascii_lowercase())
         });
         if self.access_owner != owner {
             self.access_owner = owner;
@@ -1292,7 +1292,7 @@ impl Desktop {
                                             )
                                         },
                                     );
-                                    if manages_server(&self.client.draft) {
+                                    if self.client.draft.manages_server() {
                                         ui.add_space(8.);
                                         divider(ui);
                                         ui.add_space(4.);

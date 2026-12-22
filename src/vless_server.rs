@@ -91,7 +91,7 @@ impl Form {
         if secret.contains(['\r', '\n', '\0']) {
             return Err("Invalid characters in SSH password or passphrase.".into());
         }
-        if !manages_server(&owner) {
+        if !owner.manages_server() {
             return Err(tr("Для установки VLESS нужен root.").into());
         }
         let domain = self.domain.trim().to_ascii_lowercase();

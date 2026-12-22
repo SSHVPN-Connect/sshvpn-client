@@ -553,14 +553,14 @@ fn server_management_requires_direct_root_login() {
     p.connection.user = "root".into();
     for mode in [Mode::SystemVpn, Mode::Socks5] {
         p.mode = mode;
-        assert!(manages_server(&p));
+        assert!(p.manages_server());
     }
     p.mode = Mode::Awg;
-    assert!(!manages_server(&p));
+    assert!(!p.manages_server());
     p.mode = Mode::Socks5;
     p.connection.user = "stv_0123456789abcdef".into();
     p.connection.host_key = Some("pinned key".into());
-    assert!(!manages_server(&p));
+    assert!(!p.manages_server());
 }
 
 #[test]
@@ -1719,7 +1719,7 @@ fn managed_awg_uses_vault_for_all_methods_without_creating_ssh_profiles() {
         public_key: "test".into(),
     });
     d.client.profiles.entries[0] = p.clone();
-    assert_eq!(openflux::profile_owner(&d.client.profiles, 0), Some(2));
+    assert_eq!(d.client.profiles.server_owner(0), Some(2));
     let mut draw = |events| {
         ctx.run(
             egui::RawInput {

@@ -144,7 +144,7 @@ impl Desktop {
     }
 
     fn setup_logins(&self) -> impl Iterator<Item = &crate::SavedProfile> {
-        self.client.profiles.all().filter(|p| openflux::eligible(p))
+        self.client.profiles.all().filter(|p| p.has_server_access())
     }
 
     pub(super) fn setup_from_ssh(&mut self, index: usize, mode: Mode) {
@@ -157,7 +157,7 @@ impl Desktop {
             .profiles
             .all()
             .nth(index)
-            .filter(|p| openflux::eligible(p))
+            .filter(|p| p.has_server_access())
         else {
             return;
         };
@@ -437,7 +437,7 @@ impl Desktop {
             if self.awg_server.busy() {
                 return Err(tr("Дождитесь завершения операции AWG.").into());
             }
-            if !manages_server(&profile) {
+            if !profile.manages_server() {
                 return Err("AWG: требуется SSH-профиль root.".into());
             }
             self.awg_setup = Some(thread::spawn(move || awg_server::setup(profile, progress)));
@@ -471,7 +471,7 @@ impl Desktop {
                     if !self.client.profiles.entries[index].methods.is_empty(){
                         ui.label(if ENGLISH.get(){"All saved methods for this server will be removed from this device."}else{"С устройства будут удалены все сохранённые методы этого профиля."});
                     }
-                    if manages_server(&self.client.profiles.entries[index]){
+                    if self.client.profiles.entries[index].manages_server(){
                         ui.label(if ENGLISH.get(){"The SSH credentials will be removed from this device. Server services will keep running."}else{"Учётные данные SSH будут удалены с устройства. Службы на сервере продолжат работу."});
                     }
                     ui.label(
