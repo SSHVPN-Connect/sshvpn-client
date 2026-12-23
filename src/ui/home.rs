@@ -3,6 +3,7 @@ use crate::profiles::PreferredMethod;
 use dashboard::Technology;
 mod artwork;
 mod picker;
+mod subscription;
 mod traffic;
 pub(super) use artwork::scenery;
 use artwork::{power, PowerState};
@@ -10,6 +11,7 @@ use picker::Picker;
 
 #[derive(Clone, Copy)]
 enum Switch {
+    Node(usize, usize),
     Protocol(usize, Method),
     Profile(usize),
 }
@@ -96,6 +98,7 @@ fn switch_dialog(ctx: &egui::Context, title: &str, from: &str, to: &str) -> Opti
 
 #[derive(Default)]
 pub(super) struct Home {
+    ping_sort: i8,
     traffic: traffic::Meter,
     pub(super) enabled: bool,
     pub(super) visible: bool,
@@ -166,7 +169,7 @@ fn mode_name(mode: Mode) -> &'static str {
     }
 }
 
-fn local(ru: &'static str, en: &'static str) -> &'static str {
+pub(super) fn local(ru: &'static str, en: &'static str) -> &'static str {
     if ENGLISH.get() {
         en
     } else {
@@ -434,7 +437,18 @@ impl Desktop {
 
     pub(super) fn paint_home(&mut self, ui: &mut Ui) -> Rect {
         let rect = ui.available_rect_before_wrap();
-        let center = rect.center();
+        let route = self.home_route();
+        let displayed = match self.client.active_profile.as_ref() {
+            Some(active) if active.mode == Mode::Vless => active.index,
+            Some(_) => None,
+            None => match &route {
+                Route::Native(i) => Some(*i),
+                _ => None,
+            },
+        };
+        let has_nodes = displayed
+            .and_then(|i| self.client.profiles.entries.get(i))
+            .is_some_and(|p| p.mode == Mode::Vless && p.subscription.is_some());
         let p = ui.painter().clone();
         let moving = motion_enabled(ui.ctx());
         if moving && self.new_profile_editor.is_none() {
@@ -466,8 +480,19 @@ impl Desktop {
             (self.client.tunnel.is_some() && !ready) || matches!(demo, Some(Demo::Connecting(_)));
         let active = animated_flag(ui, ui.id().with("home-online"), ready, 0.28);
         let hue = mix(accent(), mint(), active);
-        let radius = (rect.height() * 0.13).clamp(73., 88.);
-        scenery(&p, rect, self.appearance.scene, time, radius, hue, active);
+        let radius = if has_nodes {
+            (rect.height() * 0.09).clamp(48., 66.)
+        } else {
+            (rect.height() * 0.13).clamp(73., 88.)
+        };
+        let mut center = rect.center();
+        if has_nodes {
+            // Leave room under the header for the connection status and power ring.
+            center.y = rect.top() + (rect.height() * 0.26).clamp(radius + 108., 190.);
+        }
+        let scene =
+            Rect::from_center_size(center, vec2(rect.width(), 2. * (center.y - rect.top())));
+        scenery(&p, scene, self.appearance.scene, time, radius, hue, active);
         let top = rect.left_top() + vec2(24., 31.);
         let logo = Rect::from_min_size(top - vec2(0., 18.), vec2(36., 36.));
         let mut brand = ui.new_child(egui::UiBuilder::new().id_salt("home-brand").max_rect(logo));
@@ -496,7 +521,6 @@ impl Desktop {
             self.profile_tab = ProfileTab::Connection;
             ui.ctx().request_repaint();
         }
-        let route = self.home_route();
         let profiles = &self.client.profiles;
         let (name, mode) = if let Some(a) = self.client.active_profile.as_ref() {
             (a.name.as_str(), a.mode)
@@ -563,7 +587,7 @@ impl Desktop {
         } else {
             tr("Не подключено")
         };
-        let status_pos = center - vec2(0., radius + 50.);
+        let status_pos = center - vec2(0., radius + if has_nodes { 30. } else { 50. });
         if ready && !busy {
             let rates = if demo.is_some() {
                 Some([12_500_000., 320_000.])
@@ -572,7 +596,12 @@ impl Desktop {
                     .traffic
                     .sample(&self.client, self.connected_since, ui.ctx())
             };
-            traffic::paint(ui, status_pos - vec2(0., 26.), rates);
+            let meter = if has_nodes {
+                pos2(rect.center().x, logo.center().y)
+            } else {
+                status_pos - vec2(0., 26.)
+            };
+            traffic::paint(ui, meter, rates);
         } else {
             self.home.traffic = Default::default();
         }
@@ -619,7 +648,12 @@ impl Desktop {
         );
         let picker = ui.id().with("quick-profiles");
         let protocols = ui.id().with("quick-methods");
-        let was_open = ui.memory(|m| m.is_popup_open(picker) || m.is_popup_open(protocols));
+        let nodes = ui.id().with("quick-nodes");
+        let was_open = ui.memory(|m| {
+            [picker, protocols, nodes]
+                .iter()
+                .any(|id| m.is_popup_open(*id))
+        });
         if !empty {
             let current = self
                 .client
@@ -644,7 +678,18 @@ impl Desktop {
                     }
                     Route::Empty => None,
                 });
-            let point = center + vec2(0., radius + 59.);
+            let subscription = current.filter(|&i| {
+                mode == Mode::Vless
+                    && profiles
+                        .entries
+                        .get(i)
+                        .is_some_and(|p| p.mode == Mode::Vless && p.subscription.is_some())
+            });
+            let point = center
+                + vec2(
+                    if subscription.is_some() { -128. } else { 0. },
+                    radius + if subscription.is_some() { 47. } else { 59. },
+                );
             let name = name.to_owned();
             let enabled = !pending
                 && !busy
@@ -656,6 +701,17 @@ impl Desktop {
             let options = current
                 .map(|i| self.available_methods(i))
                 .unwrap_or_default();
+            if let Some(i) = subscription {
+                self.quick_nodes(
+                    ui,
+                    Picker {
+                        id: nodes,
+                        point: point + vec2(328., 0.),
+                        enabled: enabled && demo.is_none(),
+                    },
+                    i,
+                );
+            }
             self.quick_profiles(
                 ui,
                 Picker {
@@ -680,6 +736,17 @@ impl Desktop {
             );
             if let Some(target) = self.home.confirm {
                 let info = match target {
+                    Switch::Node(i, n) if subscription == Some(i) => self.client.profiles.entries
+                        [i]
+                        .subscription
+                        .as_ref()
+                        .and_then(|sub| {
+                            Some((
+                                local("Сменить узел?", "Switch node?"),
+                                sub.nodes.get(sub.selected)?.name.as_str(),
+                                sub.nodes.get(n)?.name.as_str(),
+                            ))
+                        }),
                     Switch::Protocol(i, next) if current == Some(i) && options.contains(&next) => {
                         Some((
                             local("Сменить протокол?", "Switch protocol?"),
@@ -704,6 +771,7 @@ impl Desktop {
                         self.home.search.clear();
                         if accept {
                             match target {
+                                Switch::Node(i, n) => self.pick_home_node(i, n),
                                 Switch::Protocol(i, next) => self.switch_home_connection(i, next),
                                 Switch::Profile(i) => self.choose_home_profile(i),
                             }
@@ -731,9 +799,9 @@ impl Desktop {
                 self.home_action(route);
             }
         }
-        if can_demo {
-            let area =
-                Rect::from_center_size(rect.center_bottom() - vec2(0., 36.), vec2(112., 40.));
+        if can_demo && !has_nodes {
+            let demo_pos = rect.center_bottom() - vec2(0., 36.);
+            let area = Rect::from_center_size(demo_pos, vec2(112., 40.));
             let caption = if demo.is_some() {
                 local("Выйти из демо", "Exit demo")
             } else {

@@ -3215,7 +3215,7 @@ dependencies = [
 
 [[package]]
 name = "ssh-tunnel"
-version = "5.2.2"
+version = "5.2.3"
 dependencies = [
  "aes-gcm",
  "base64",

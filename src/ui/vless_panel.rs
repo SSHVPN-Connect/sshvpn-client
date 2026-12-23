@@ -1,4 +1,55 @@
+use super::home::local;
 use super::*;
+
+pub(super) fn subscription_notice(ui: &mut Ui, sub: &crate::vless::Subscription) {
+    let Some(bytes) = &sub.announcement else {
+        return;
+    };
+    let id = egui::Id::new(("subscription-notice", bytes));
+    let text = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<std::sync::Arc<String>>(id))
+        .unwrap_or_else(|| {
+            let value = std::sync::Arc::new(crate::credentials::decrypt(bytes).unwrap_or_default());
+            ui.ctx().data_mut(|d| d.insert_temp(id, value.clone()));
+            value
+        });
+    if text.is_empty() {
+        return;
+    }
+    let width = ui.available_width();
+    let tint = palette(0xffc364, 0x885000);
+    let lines = text.lines().count().clamp(1, 4);
+    let (r, response) =
+        ui.allocate_exact_size(vec2(width, 12. + lines as f32 * 16.), Sense::hover());
+    let p = ui.painter();
+    p.rect(
+        r,
+        9,
+        palette(0x231f19, 0xfff6df),
+        Stroke::new(1_f32, palette(0x514129, 0xe7ce95)),
+        StrokeKind::Inside,
+    );
+    let start = r.left_top() + vec2(12., 14.);
+    name_text(p, start, "🔔", 13., tint);
+    let mut clipped = text.lines().count() > 4;
+    for (i, line) in text.lines().take(4).enumerate() {
+        let shown = compact_name(p, line, width - 50., 12.);
+        clipped |= shown != line;
+        name_text(
+            p,
+            start + vec2(23., i as f32 * 16.),
+            &shown,
+            12.,
+            palette(0xeee1cc, 0x55390e),
+        );
+    }
+    if clipped {
+        response.on_hover_text(text.as_str());
+    }
+    ui.add_space(7.);
+}
+
 impl Desktop {
     pub(super) fn vless_panel(&mut self, ui: &mut Ui, editable: bool) {
         let Some(index) = self.client.profiles.selected else {
@@ -6,51 +57,94 @@ impl Desktop {
         };
         let profile = &self.client.draft;
         detail_row(ui, "Сервер VLESS", &profile.connection.server);
-        crate::ui::right_actions(ui, |ui| {
-            if self.latency.running() {
-                let (rect, _) = ui.allocate_exact_size(vec2(160., 36.), Sense::hover());
-                ui.painter().rect_filled(rect, 10, row());
-                activity_icon(ui,rect.left_center()+vec2(18.,0.));
-                let label = format!(
+        if let Some(sub) = &profile.subscription {
+            subscription_notice(ui, sub);
+        }
+        crate::ui::right_actions(ui, |ui| self.vless_actions(ui, index, editable));
+        self.vless_nodes(ui, index, editable);
+    }
+
+    pub(super) fn vless_actions(&mut self, ui: &mut Ui, index: usize, editable: bool) {
+        let profile = &self.client.profiles.entries[index];
+        let subscription = profile.subscription.is_some();
+        let label = if subscription {
+            "Пинг всех"
+        } else {
+            "Проверить VLESS"
+        };
+        let width = if subscription { 144. } else { 172. };
+        if self.latency.running() {
+            let (rect, _) = ui.allocate_exact_size(vec2(width, 36.), Sense::hover());
+            ui.painter().rect_filled(rect, 10, row());
+            activity_icon(ui, rect.left_center() + vec2(18., 0.));
+            let label = if self.latency.checking(profile) {
+                format!(
                     "{} {}/{}",
                     tr("Проверка"),
                     self.latency.values.len(),
                     self.latency.total
-                );
-                ui.painter().text(
-                    rect.left_center() + vec2(35., 0.),
-                    Align2::LEFT_CENTER,
-                    label,
-                    FontId::proportional(12.),
-                    text_color(),
-                );
-            } else if compact_pill(ui, "Проверить VLESS", 172., false)
-                .on_hover_text(if ENGLISH.get() {
-                    "Check all VLESS servers. TCP means only the port responded."
-                } else {
-                    "Проверить все серверы VLESS. Отметка TCP означает, что ответил только порт сервера."
-                }).clicked() {
-                self.latency.start(&self.client.profiles.entries);
+                )
+            } else {
+                local("Другой профиль", "Another profile").to_owned()
+            };
+            ui.painter().text(
+                rect.left_center() + vec2(35., 0.),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(12.),
+                text_color(),
+            );
+        } else if compact_pill(ui, label, width, false)
+            .on_hover_text(local(
+                "Только этот профиль. Пинг ≈ время HTTPS-запроса через узел ÷ 3,3.",
+                "This profile only. Estimated ping = HTTPS request time through the node ÷ 3.3.",
+            ))
+            .clicked()
+        {
+            self.latency.start(profile);
+        }
+        if subscription {
+            if ui
+                .add_enabled_ui(editable && !self.latency.checking(profile), |ui| {
+                    compact_pill(ui, "Обновить подписку", 184., false)
+                })
+                .inner
+                .on_disabled_hover_text(local(
+                    "Дождитесь окончания проверки и отключите профиль для обновления.",
+                    "Wait for the check to finish and disconnect before refreshing.",
+                ))
+                .clicked()
+                && self.focus_subscription(index)
+            {
+                let draft = self.client.draft.clone();
+                let Some(sub) = &draft.subscription else {
+                    return;
+                };
+                let source = sub.source.clone();
+                self.profile_setup = Some(thread::spawn(move || {
+                    let url = crate::credentials::decrypt(&source)
+                        .map_err(|_| "Не удалось открыть подписку.")?;
+                    crate::vless::prepare(draft, &url)
+                }));
+                self.client.editing = true;
             }
-            if let Some(sub) = &profile.subscription {
-                if ui
-                    .add_enabled_ui(editable, |ui| {
-                        compact_pill(ui, "Обновить подписку", 184., false)
-                    })
-                    .inner
-                    .clicked()
-                {
-                    let source = sub.source.clone();
-                    let draft = profile.clone();
-                    self.profile_setup = Some(thread::spawn(move || {
-                        let url = crate::credentials::decrypt(&source)
-                            .map_err(|_| "Не удалось открыть подписку.")?;
-                        crate::vless::prepare(draft, &url)
-                    }));
-                    self.client.editing = true;
-                }
-            }
-        });
+        }
+    }
+
+    pub(super) fn focus_subscription(&mut self, index: usize) -> bool {
+        if self.client.editing || self.setup_pending() || !self.guard_routing() {
+            return false;
+        }
+        if let Err(e) = self.client.select(Some(index)) {
+            self.client.report(Err(e), None);
+            return false;
+        }
+        self.discard_routing();
+        true
+    }
+
+    fn vless_nodes(&mut self, ui: &mut Ui, index: usize, editable: bool) {
+        let profile = &self.client.draft;
         let Some(sub) = &profile.subscription else {
             return;
         };
@@ -94,8 +188,10 @@ impl Desktop {
                         FontId::proportional(12.),
                         muted(),
                     );
-                    let response =
-                        response.on_hover_text(format!("{}\n{}", node.name, node.endpoint));
+                    let response = response.on_hover_text(node_hint(
+                        node,
+                        self.latency.values.get(&(id, n)).copied().flatten(),
+                    ));
                     if self.latency.active.contains(&(id, n)) {
                         egui::Spinner::new().color(accent()).paint_at(
                             ui,
@@ -110,11 +206,7 @@ impl Desktop {
                             Align2::RIGHT_CENTER,
                             latency_label(*delay),
                             FontId::proportional(12.),
-                            if matches!(delay, Some(crate::vless::Measurement::Https(_))) {
-                                mint()
-                            } else {
-                                muted()
-                            },
+                            latency_color(*delay),
                         );
                     }
                     if response.double_clicked() {

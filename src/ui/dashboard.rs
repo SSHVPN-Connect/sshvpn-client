@@ -1010,7 +1010,10 @@ impl Desktop {
                                 } else {
                                     "Последний замер задержки"
                                 },
-                                &latency_label(*delay),
+                                &match delay {
+                                    Some(m) => format!("{} · HTTPS {} {}", latency_label(*delay), m.https_ms, tr("мс")),
+                                    None => latency_label(None),
+                                },
                             );
                         }
                     }

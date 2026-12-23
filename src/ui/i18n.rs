@@ -401,6 +401,7 @@ pub(crate) fn tr(label: &str) -> &str {
         "Не удалось загрузить подписку VLESS по HTTPS." => "Could not download the VLESS subscription over HTTPS.",
         "В подписке нет поддерживаемых узлов VLESS." => "No supported VLESS servers in this subscription.",
         "В подписке больше 1024 узлов." => "The subscription contains more than 1024 servers.",
+        "Пинг всех" => "Ping all",
         "Проверить VLESS" => "Check VLESS",
         "Из профиля" => "From profile",
         "Проверка" => "Testing",

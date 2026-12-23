@@ -8,6 +8,14 @@ use url::Url;
 pub(crate) const MAX_BYTES: usize = 4 * 1024 * 1024;
 const FETCH: &str = "Не удалось загрузить данные по HTTPS.";
 pub(crate) fn get(source: &str, agent: &str) -> Result<Vec<u8>, String> {
+    request(source, agent, false)
+}
+
+pub(crate) fn subscription(source: &str, agent: &str) -> Result<Vec<u8>, String> {
+    request(source, agent, true)
+}
+
+fn request(source: &str, agent: &str, headers: bool) -> Result<Vec<u8>, String> {
     let url = Url::parse(source).map_err(|_| FETCH)?;
     if source.len() > 8192
         || url.scheme() != "https"
@@ -20,6 +28,7 @@ pub(crate) fn get(source: &str, agent: &str) -> Result<Vec<u8>, String> {
         return Err(FETCH.into());
     }
     // Avoid exposing the subscription token in the process command line.
+    let limit = MAX_BYTES + if headers { 256 * 1024 } else { 0 };
     let mut child = Command::new(system_program("curl.exe")?)
         .creation_flags(0x08000000)
         .args([
@@ -45,6 +54,7 @@ pub(crate) fn get(source: &str, agent: &str) -> Result<Vec<u8>, String> {
             "--config",
             "-",
         ])
+        .args(headers.then_some("--include"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -56,12 +66,12 @@ pub(crate) fn get(source: &str, agent: &str) -> Result<Vec<u8>, String> {
         .stdout
         .take()
         .unwrap()
-        .take(MAX_BYTES as u64 + 1)
+        .take(limit as u64 + 1)
         .read_to_end(&mut data);
     if !child.wait().is_ok_and(|s| s.success())
         || written.is_err()
         || read.is_err()
-        || data.len() > MAX_BYTES
+        || data.len() > limit
     {
         return Err(FETCH.into());
     }

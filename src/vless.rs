@@ -29,6 +29,8 @@ pub struct Node {
 
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Subscription {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announcement: Option<Vec<u8>>,
     pub source: Vec<u8>,
     pub nodes: Vec<Node>,
     pub selected: usize,
@@ -215,7 +217,76 @@ fn tun_config(out: Value, routes: &[String], split: bool) -> Result<Value, Strin
     )
 }
 
+fn announcement(lines: &str, prefix: &str) -> Option<String> {
+    for key in ["announce", "sub-info-text"] {
+        let Some(value) = lines.lines().find_map(|line| {
+            let (name, value) = line.trim().strip_prefix(prefix)?.split_once(':')?;
+            name.trim()
+                .eq_ignore_ascii_case(key)
+                .then_some(value.trim())
+        }) else {
+            continue;
+        };
+        if value.len() > 16384 {
+            continue;
+        }
+        let mut message = if let Some(encoded) = value.strip_prefix("base64:") {
+            let mut s = encoded.trim().to_owned();
+            while s.len() % 4 != 0 {
+                s.push('=');
+            }
+            let Some(decoded) = STANDARD
+                .decode(&s)
+                .or_else(|_| URL_SAFE.decode(&s))
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())
+            else {
+                continue;
+            };
+            decoded
+        } else {
+            value.to_owned()
+        };
+        message = message.replace("\\n", "\n").replace("\r\n", "\n");
+        message.retain(|c| {
+            c == '\n'
+                || (!c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        });
+        let text = message.trim().trim_start_matches('\u{feff}').trim();
+        if !text.is_empty() && text != "0" {
+            return Some(text.chars().take(2048).collect());
+        }
+    }
+    None
+}
+
+// curl --include may emit proxy and redirect headers before the final response.
+fn feed(data: &[u8]) -> Result<(&[u8], Option<String>), String> {
+    let mut body = data;
+    let mut headers = &[][..];
+    while body.starts_with(b"HTTP/") {
+        let end = body
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .ok_or(FETCH)?;
+        headers = &body[..end];
+        body = &body[end + 4..];
+        if data.len() - body.len() > 256 * 1024 {
+            return Err(FETCH.into());
+        }
+    }
+    if body.len() > crate::http::MAX_BYTES {
+        return Err(FETCH.into());
+    }
+    Ok((body, announcement(&String::from_utf8_lossy(headers), "")))
+}
+
+#[cfg(test)]
 fn unpack(data: &[u8]) -> Result<Vec<(Node, String)>, String> {
+    unpack_feed(data, &mut None)
+}
+
+fn unpack_feed(data: &[u8], notice: &mut Option<String>) -> Result<Vec<(Node, String)>, String> {
     if data.len() > crate::http::MAX_BYTES {
         return Err(FETCH.into());
     }
@@ -239,6 +310,9 @@ fn unpack(data: &[u8]) -> Result<Vec<(Node, String)>, String> {
             .map_err(|_| EMPTY)?
             .trim_start_matches('\u{feff}')
     };
+    if notice.is_none() {
+        *notice = announcement(text, "#");
+    }
     if text.trim_start().starts_with(['{', '[']) {
         let entries = xray::json_entries(text.as_bytes());
         return if entries.is_empty() {
@@ -278,7 +352,7 @@ fn unpack(data: &[u8]) -> Result<Vec<(Node, String)>, String> {
 }
 
 fn download_as(source: &str, agent: &str) -> Result<Vec<u8>, String> {
-    crate::http::get(source, agent).map_err(|_| FETCH.into())
+    crate::http::subscription(source, agent).map_err(|_| FETCH.into())
 }
 
 pub fn prepare(p: SavedProfile, input: &str) -> Result<SavedProfile, String> {
@@ -301,7 +375,9 @@ fn prepare_with(
         return Ok(p);
     }
     let (node, secret) = if text.starts_with("https://") {
-        let entries = unpack(&fetch(text)?)?;
+        let response = fetch(text)?;
+        let (body, mut notice) = feed(&response)?;
+        let entries = unpack_feed(body, &mut notice)?;
         let entries = if entries.iter().any(|(_, link)| link.starts_with('{'))
             && entries.iter().any(|(_, link)| link.starts_with("vless://"))
         {
@@ -323,7 +399,13 @@ fn prepare_with(
                 },
             )
             .ok()
-            .map(|data| xray::json_entries(&data))
+            .and_then(|data| {
+                let (body, extra_notice) = feed(&data).ok()?;
+                if notice.is_none() {
+                    notice = extra_notice;
+                }
+                Some(xray::json_entries(body))
+            })
             .unwrap_or_default();
             xray::merge(entries, extra)
         } else {
@@ -368,6 +450,7 @@ fn prepare_with(
         }
         let node = nodes[index].clone();
         p.subscription = Some(Subscription {
+            announcement: notice.and_then(|s| credentials::encrypt(&s).ok()),
             source,
             nodes,
             selected: index,
@@ -466,7 +549,7 @@ fn probe(engine: &std::path::Path, link: &str, target: &str) -> Option<u128> {
             "--output",
             if cfg!(windows) { "NUL" } else { "/dev/null" },
             "--write-out",
-            "%{http_code} %{time_starttransfer}",
+            "%{http_code} %{time_total}",
             target,
         ])
         .stdin(Stdio::null())
@@ -476,9 +559,13 @@ fn probe(engine: &std::path::Path, link: &str, target: &str) -> Option<u128> {
     if !output.status.success() || child.try_wait().ok()?.is_some() {
         return None;
     }
-    let text = std::str::from_utf8(&output.stdout).ok()?;
+    response_ms(&output.stdout)
+}
+
+fn response_ms(stdout: &[u8]) -> Option<u128> {
+    let text = std::str::from_utf8(stdout).ok()?;
     let seconds = text.trim().strip_prefix("204 ")?.parse::<f64>().ok()?;
-    Some((seconds * 1000.).round().max(1.) as u128)
+    (seconds.is_finite() && seconds >= 0.).then(|| (seconds * 1000.).round().max(1.) as u128)
 }
 
 type Key = (u64, usize);
@@ -489,15 +576,21 @@ pub fn probe_id(profile: &SavedProfile) -> u64 {
     hash.finish()
 }
 
-// An HTTPS result always takes priority over a port-only measurement.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub enum Measurement {
-    Https(u128),
-    Tcp(u128),
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Measurement {
+    pub https_ms: u128,
+}
+
+impl Measurement {
+    // INCY Ping estimates latency from a proxied GET. Keep the raw duration for diagnostics.
+    pub fn estimated_ms(self) -> u128 {
+        ((self.https_ms * 10 + 16) / 33).max(1)
+    }
 }
 
 #[derive(Default)]
 pub struct Latency {
+    profile_id: Option<u64>,
     pub values: std::collections::HashMap<Key, Option<Measurement>>,
     pub active: std::collections::HashSet<Key>,
     pub total: usize,
@@ -512,7 +605,11 @@ impl Latency {
         self.rx.is_some()
     }
 
-    pub fn start(&mut self, profiles: &[SavedProfile]) {
+    pub fn checking(&self, profile: &SavedProfile) -> bool {
+        self.running() && self.profile_id == Some(probe_id(profile))
+    }
+
+    pub fn start(&mut self, profile: &SavedProfile) {
         let engine = std::env::current_exe().ok().map(|p| {
             p.with_file_name(if cfg!(windows) {
                 "sing-box.exe"
@@ -520,16 +617,17 @@ impl Latency {
                 "sing-box"
             })
         });
-        self.start_with_engine(profiles, engine);
+        self.start_with_engine(profile, engine);
     }
 
-    fn start_with_engine(&mut self, profiles: &[SavedProfile], engine: Option<std::path::PathBuf>) {
-        if self.running() {
+    fn start_with_engine(&mut self, p: &SavedProfile, engine: Option<std::path::PathBuf>) {
+        if self.running() || p.mode != Mode::Vless {
             return;
         }
         let mut items = Vec::new();
-        for p in profiles.iter().filter(|p| p.mode == Mode::Vless) {
+        {
             let id = probe_id(p);
+            self.profile_id = Some(id);
             let secret = p
                 .encrypted_secret
                 .as_ref()
@@ -560,13 +658,17 @@ impl Latency {
                     if tx.send(ProbeEvent::Started(*key)).is_err() {
                         break;
                     }
-                    let result = engine.as_ref().zip(link.as_ref()).and_then(|(exe, uri)| {
-                        let target = "https://cp.cloudflare.com/generate_204";
-                        if uri.starts_with('{') {
-                            return xray::probe(uri, target);
-                        }
-                        probe(exe, uri, target).map(Measurement::Https)
-                    });
+                    let result = engine
+                        .as_ref()
+                        .zip(link.as_ref())
+                        .and_then(|(exe, uri)| {
+                            let target = "https://cp.cloudflare.com/generate_204";
+                            if uri.starts_with('{') {
+                                return xray::probe(uri, target);
+                            }
+                            probe(exe, uri, target)
+                        })
+                        .map(|https_ms| Measurement { https_ms });
                     if tx.send(ProbeEvent::Done(*key, result)).is_err() {
                         break;
                     }

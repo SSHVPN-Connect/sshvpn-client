@@ -11,6 +11,17 @@ impl Drop for Child {
 use super::*;
 use std::{net::TcpStream, time::Instant};
 #[test]
+fn proxied_get_estimates_ping_only_for_successful_checks() {
+    for (response, expected) in [("204 0.330", 100), ("204 0.230", 70), ("204 0.001", 1)] {
+        let https_ms = response_ms(response.as_bytes()).unwrap();
+        assert_eq!(Measurement { https_ms }.estimated_ms(), expected);
+    }
+    for bad in ["000 0.023", "200 0.1", "204 NaN", "204 -1", ""] {
+        assert_eq!(response_ms(bad.as_bytes()), None);
+    }
+}
+
+#[test]
 fn progress_tracks_each_probe_separately() {
     let mut latency = Latency::default();
     let (tx, rx) = mpsc::channel();
@@ -20,8 +31,11 @@ fn progress_tracks_each_probe_separately() {
     tx.send(ProbeEvent::Started((1, 1))).unwrap();
     latency.poll();
     assert_eq!(latency.active.len(), 2);
-    tx.send(ProbeEvent::Done((1, 1), Some(Measurement::Https(230))))
-        .unwrap();
+    tx.send(ProbeEvent::Done(
+        (1, 1),
+        Some(Measurement { https_ms: 230 }),
+    ))
+    .unwrap();
     latency.poll();
     assert_eq!(latency.active.len(), 1);
     assert!(latency.active.contains(&(1, 0)));
@@ -81,6 +95,39 @@ fn refresh_keeps_exact_link_with_identical_display_names() {
     let p = prepare_with(p, url, |_| Ok(format!("{b}\n{a}").into_bytes())).unwrap();
     let secret = credentials::decrypt(p.encrypted_secret.as_ref().unwrap()).unwrap();
     assert_eq!(selected_link(&p, secret).unwrap(), a);
+}
+
+#[test]
+fn subscription_notices_follow_the_final_response_and_refresh() {
+    let body = format!("{URI}#One");
+    let url = "https://example.org/feed";
+    let p = SavedProfile {
+        mode: Mode::Vless,
+        ..Default::default()
+    };
+    let message = "⚠️ Лимит\nОсталось 2 ГБ";
+    let raw=format!("HTTP/1.1 302 Found\r\nAnnounce: stale\r\n\r\nHTTP/2 200\r\nAnNoUnCe: base64:{}\r\n\r\n{body}",STANDARD.encode(message));
+    let p = prepare_with(p, url, |_| Ok(raw.into_bytes())).unwrap();
+    let notice = |p: &SavedProfile| {
+        credentials::decrypt(
+            p.subscription
+                .as_ref()
+                .unwrap()
+                .announcement
+                .as_ref()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(notice(&p), message);
+    assert!(!serde_json::to_string(&p).unwrap().contains("Лимит"));
+    let encoded = URL_SAFE.encode(format!("#announce: Hello\\nWorld\n{body}"));
+    let p = prepare_with(p, url, |_| Ok(encoded.into_bytes())).unwrap();
+    assert_eq!(notice(&p), "Hello\nWorld");
+    let p = prepare_with(p, url, |_| Ok(body.into_bytes())).unwrap();
+    assert!(p.subscription.unwrap().announcement.is_none());
+    assert_eq!(announcement("sub-info-text: Hi", "").as_deref(), Some("Hi"));
+    assert_eq!(announcement("announce: base64:??", ""), None);
 }
 
 #[test]

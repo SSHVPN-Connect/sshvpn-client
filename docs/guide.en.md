@@ -90,12 +90,13 @@ The configuration's `AllowedIPs` defines which networks can use the tunnel. You 
 1. Open **New profile → VLESS**.
 2. Paste a single `vless://` link or an HTTPS subscription URL. Use the same field for XHTTP. The client selects the engine automatically. Subscriptions can include compatible Xray JSON groups.
 3. Click **Save**. For a single link, turn on the profile. For a subscription, open **Connection** and double-click a server to connect.
-4. Click **Refresh subscription** to fetch changes from the provider. Click **Ping all VLESS** to test the servers.
+4. Choose a **Subscription node** on the home screen. **Ping all** tests only the selected subscription. To fetch changes from the provider, disconnect the profile and click **Refresh subscription**.
+
+If your provider sends an announcement, it appears above the node table when you import or refresh the subscription. Hover over a shortened message to read it in full. Click **Ping** to sort the table, click a row to select a node, or double-click to connect.
 
 | Result | Meaning |
 | --- | --- |
-| `180 ms` | The client received the expected HTTPS response through the server. Lower numbers mean a faster response to this request. |
-| `TCP 35 ms` | The server port responded but the HTTPS test through the tunnel did not succeed. Prefer a server with a successful HTTPS test. |
+| `≈100 ms` | Estimated ping for a successful 330 ms HTTPS request. The client divides the duration by 3.3. Hover over the node in the list to see the full duration. |
 | No reply | The check failed. Refresh the subscription and try another server. |
 
 For automatic selection groups, the client checks multiple servers. A successful test of one address does not guarantee every site will work. Keep subscription URLs private because they may contain personal access tokens.
@@ -119,6 +120,7 @@ Disconnect the profile you want to change, open **Routing**, choose a mode and c
 | Activation fails | Check that you copied the whole code and it has not been used. If more than 30 minutes have passed, request a new invitation. |
 | You need to check the network | On Windows, open **Other → RKN Block Checker**. Check the network, specific sites or a server's TCP port. The port check does not verify SSH credentials. |
 | You want to test Zapret | On Windows, open **Other → Zapret**. Install it separately in the app. It operates independently of the VPN. Disconnect the VPN before comparing strategies. The checks cover Discord and YouTube HTTPS endpoints. They do not test calls or video playback. |
+| Customize Zapret | Open **Edit strategy**. Set repeats to 0 to use the original values. In **My domains**, enter one domain per line without the protocol or path. Use Punycode for international names. Remove any domains listed under both Include and Exclude. Saving restarts Zapret if it is running. |
 | An update won't install | Save any edits, disconnect the VPN and click **Check for updates**. If an installer was replaced under the same version number, download it manually from the [release page](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest). |
 
 On Windows, closing the window minimizes SSH Tunnel to the system tray. Choose **Exit** (**Выйти**) from the tray menu to disconnect and quit. On a Mac, use the **22** menu bar icon to manage the connection while the window is closed.

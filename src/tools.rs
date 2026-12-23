@@ -1,5 +1,8 @@
 use super::*;
 #[cfg(windows)]
+#[path = "zapret_editor.rs"]
+mod editor;
+#[cfg(windows)]
 use crate::diagnostics::launch;
 
 use crate::diagnostics::{check, reach, urls, Report, SiteReport};
@@ -29,6 +32,10 @@ fn dir() -> std::path::PathBuf {
 #[cfg(windows)]
 #[derive(Default, Deserialize)]
 struct Setup {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    edits: Vec<editor::Rule>,
     names: Vec<String>,
     version: String,
     index: usize,
@@ -135,6 +142,8 @@ pub(super) struct Tools {
     #[cfg(windows)]
     setup: Setup,
     #[cfg(windows)]
+    editor: Option<editor::Editor>,
+    #[cfg(windows)]
     scores: Vec<Score>,
     #[cfg(windows)]
     running: bool,
@@ -219,7 +228,11 @@ fn run_zap(
     auto: u8,
     game: u8,
     ticket: String,
+    request: Option<Vec<u8>>,
 ) -> Result<(bool, String), String> {
+    let _draft = request
+        .map(|bytes| editor::stage(&ticket, &bytes))
+        .transpose()?;
     let mut latest = String::new();
     if task == "Check" {
         let out = launch(system_program("curl.exe")?)
@@ -386,8 +399,13 @@ impl Tools {
             self.confirm_remove = false;
         }
         let task = self.task.clone();
+        let request = if task == "Edit" {
+            self.editor.as_ref().and_then(|e| e.request().ok())
+        } else {
+            None
+        };
         self.zap = Some(thread::spawn(move || {
-            run_zap(&task, index, auto, game, ticket)
+            run_zap(&task, index, auto, game, ticket, request)
         }));
     }
     pub fn poll(&mut self, ctx: &egui::Context, client: &mut Client) {
@@ -452,7 +470,8 @@ impl Tools {
                         if !version.is_empty() {
                             self.latest = version
                         }
-                        if matches!(self.task.as_str(), "Fetch" | "Purge") {
+                        if matches!(self.task.as_str(), "Fetch" | "Purge" | "Edit") {
+                            self.editor = None;
                             self.finished = false;
                             self.scores.clear();
                         }
@@ -467,7 +486,7 @@ impl Tools {
                         let notice = match self.task.as_str() {
                             "Start" => Some(lang("Zapret запущен.", "Zapret started.")),
                             "Stop" => Some(lang("Zapret остановлен.", "Zapret stopped.")),
-                            "Apply" => Some(lang(
+                            "Apply" | "Edit" => Some(lang(
                                 "Настройки Zapret сохранены.",
                                 "Zapret settings saved.",
                             )),
@@ -527,6 +546,7 @@ impl Tools {
                 }
             }
             if self.page == 1
+                && self.editor.is_none()
                 && self
                     .last
                     .is_none_or(|t| t.elapsed() > Duration::from_secs(30))
@@ -563,6 +583,15 @@ impl Tools {
     #[cfg(windows)]
     fn zapret(&mut self, ui: &mut Ui) {
         let busy = self.zap.is_some();
+        if let Some(editor) = &mut self.editor {
+            match ui.add_enabled_ui(!busy, |ui| editor.show(ui)).inner {
+                Some(true) => self.begin("Edit"),
+                Some(false) => self.editor = None,
+                None => {}
+            }
+            if busy { ui.spinner(); }
+            return;
+        }
         let checking = busy && self.task == "Check";
         let installed = !self.setup.names.is_empty();
         let mut action = None;
@@ -608,6 +637,18 @@ impl Tools {
                 if prev != self.setup.index && !busy {
                     action = Some("Apply");
                 }
+                ui.add_enabled_ui(!busy && action.is_none(), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (domains, label, width) in [
+                            (false, lang("Изменить стратегию", "Edit strategy"), 197.),
+                            (true, lang("Мои домены", "My domains"), 145.),
+                        ] {
+                            if form_action(ui, label, width, false).clicked() {
+                                self.editor = Some(editor::Editor::open(&self.setup, domains));
+                            }
+                        }
+                    });
+                });
                 ui.add_enabled_ui(!busy, |ui| {
                     ui.spacing_mut().interact_size.y = 38.;
                     for (value, label) in [

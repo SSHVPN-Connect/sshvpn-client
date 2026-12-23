@@ -42,9 +42,9 @@ The container is named `ssh-tunnel-vless-<port>`. The directory `/var/lib/ssh-tu
 
 ## VLESS subscriptions
 
-On Windows and macOS, you can import an XHTTP `vless://` link or an HTTPS subscription with compatible Xray JSON groups. For automatic selection groups, the client checks multiple servers. A **TCP** label means that only the server port responded. A latency value without the TCP label indicates a successful HTTPS request through the tunnel.
+On Windows and macOS, you can import an XHTTP `vless://` link or an HTTPS subscription with compatible Xray JSON groups. For automatic selection groups, the client checks multiple servers.
 
-Refresh a subscription to get its current node list. The latency test sends an HTTPS request through each node and measures how long the test endpoint takes to respond through that configuration. Double-click a node to connect.
+Select a node or click **Refresh subscription** on the home screen. **Ping all** checks only the current subscription. The client sends an HTTPS GET through each node to `https://cp.cloudflare.com/generate_204`. For HTTP 204 responses, it divides the request time by 3.3 and marks the estimated ping with ≈. Hover over a node in the list to see the full duration. Failed checks show “No reply”.
 
 ## Routing
 
@@ -63,6 +63,8 @@ Owners can use **Share** to grant access without sharing their server password. 
 
 **[Zapret](https://github.com/Flowseal/zapret-discord-youtube)** is an optional component installed from the client. It runs independently of the VPN. You can select a strategy, check for updates, enable automatic startup or game mode, and remove the component. Changes require Windows administrator approval.
 
+Use **Edit strategy** to toggle individual rules, change repeat counts or restore the defaults. **My domains** lets you manage shared inclusion and exclusion lists across strategies. Zapret updates preserve your settings.
+
 The strategy test compares Discord API and YouTube HTTPS responses with control measurements taken before and after the test with Zapret off. If both endpoints already respond, the client skips the recommendation. An active VPN or router settings may affect the results.
 
 **[RKN Block Checker](https://github.com/MayersScott/rkn-block-checker)** checks your current network, a list of websites, or a TCP port on a server. Enter an IP address or select a server you manage. Running diagnostics from that server requires an owner SSH profile and Python 3.10 or later on the server.
@@ -73,7 +75,7 @@ The strategy test compares Discord API and YouTube HTTPS responses with control 
 
 Testing on an Apple Silicon Mac confirmed HTTPS access over AWG and VLESS and verified that ZapretMac resumed after disconnecting.
 
-The **22** menu bar icon shows the active profile and server. Expand a subscription to search its servers or switch to a recent connection. The client supports XHTTP and compatible JSON auto-selection groups. A **TCP** label means that the server port responded but the HTTPS check through the tunnel did not succeed.
+The **22** menu bar icon shows the active profile and server. Expand a subscription to search its servers or switch to a recent connection. The client supports XHTTP and compatible JSON auto-selection groups.
 
 The [macOS client](macos/README.md) includes a system network service and stores the profile encryption key in Keychain. The package lacks a Developer ID Installer signature and Apple notarization.
 

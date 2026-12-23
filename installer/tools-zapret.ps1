@@ -1,8 +1,8 @@
 ﻿param(
- [ValidateSet('Fetch','Start','Stop','Apply','Test','Purge','Remove','Validate','Elevate','State')]
+ [ValidateSet('Fetch','Start','Stop','Apply','Edit','Test','Purge','Remove','Validate','Elevate','State')]
  [string]$Action,
  [ValidatePattern('^[0-9]{1,20}$')][string]$Ticket='0',
- [ValidateSet('Fetch','Start','Stop','Apply','Test','Purge')][string]$Task='Apply',
+ [ValidateSet('Fetch','Start','Stop','Apply','Edit','Test','Purge')][string]$Task='Apply',
  [ValidateRange(0,512)][int]$Index=0,
  [ValidateRange(0,1)][int]$Auto=0,
  [ValidateRange(0,1)][int]$Game=0
@@ -23,6 +23,17 @@ function Get-Strategies($dir) {
     Get-ChildItem -LiteralPath $dir -File -Filter 'general*.bat' |
         Where-Object { $_.BaseName -match '^general( \([A-Za-z0-9 _.-]+\))?$' } |
         Sort-Object -Property BaseName
+}
+$edits=@()
+function Domain-Text($text) {
+    if($text -isnot [string] -or $text.Length -gt 131072){throw 'Invalid domain list'}
+    $domains=foreach($d in ($text -split '\r?\n')){
+        if(!$d){continue}
+        if($d.Length -gt 253 -or $d -cnotmatch '\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z' -or $d -match '^[0-9.]+$'){throw 'Invalid domain'}
+        $d
+    }
+    if(!$domains){return 'domain.example.abc'}
+    return ($domains -join [Environment]::NewLine)
 }
 function Read-Strategy($file) {
     $lines=[IO.File]::ReadAllLines($file.FullName)
@@ -45,7 +56,26 @@ function Read-Strategy($file) {
         $tokens+=$arg
     }
     if(!$found -or $tokens.Count -lt 3){throw 'Unsupported strategy'}
-    return ($tokens -join ' ')
+    $argsText=$tokens -join ' '
+    $rules=@($edits | Where-Object {$_.strategy -ceq $file.BaseName})
+    if(!$rules.Count){return $argsText}
+    $active=0
+    $blocks=foreach($block in ($argsText -split ' --new ')){
+        if($block -match '^--name="([^"]+)"'){
+            $name=$Matches[1]
+            $rule=$rules | Where-Object {$_.name -ceq $name} | Select-Object -First 1
+            if($rule.disabled){continue}
+            if($rule.repeats){
+                $n=[int]$rule.repeats
+                if($n -lt 1 -or $n -gt 32){throw 'Invalid repeat count'}
+                $block=$block -replace ':repeats=\d+',(":repeats="+$n)
+            }
+            $active++
+        }
+        $block
+    }
+    if(!$active){throw 'Enable at least one rule'}
+    return ($blocks -join ' --new ')
 }
 if($Action -eq 'Validate') {
     $files=@(Get-Strategies $base)
@@ -197,14 +227,25 @@ try{
             if(!(Test-Path -LiteralPath $f)){[IO.File]::WriteAllText($f,$value+[Environment]::NewLine)}
         }
         $Index=0
+        if(Test-Path -LiteralPath $statePath){
+            $old=Get-Content -Raw -LiteralPath $statePath -Encoding UTF8 | ConvertFrom-Json
+            $edits=@($old.edits | Where-Object {$_})
+            $selected=[array]::IndexOf($files.BaseName,$old.names[$old.index])
+            if($selected -ge 0){$Index=$selected}
+            foreach($list in 'list-general-user.txt','list-exclude-user.txt'){
+                $src=Join-Path $old.path "lists\$list"
+                if([IO.File]::Exists($src)){[IO.File]::Copy($src,(Join-Path $path "lists\$list"),$true)}
+            }
+        }
         $binary=Join-Path $path 'bin\winws2.exe'
-        if($svc -or $Auto){Set-Strategy 0 $false}
+        if($svc -or $Auto){Set-Strategy $Index $false}
         Report-Step 95
-        Save-JsonFile @{names=@($files.BaseName);version=$version;path=$path;index=0;game=$Game;auto=$Auto} $statePath
+        Save-JsonFile @{names=@($files.BaseName);version=$version;path=$path;index=$Index;game=$Game;auto=$Auto;edits=$edits} $statePath
         Report-Step 100
         exit 0
     }
     $state=Get-Content -Raw -LiteralPath $statePath -Encoding UTF8|ConvertFrom-Json
+    $edits=@($state.edits | Where-Object {$_})
     $path=[IO.Path]::GetFullPath($state.path)
     if(!$path.StartsWith($base+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Invalid path'}
     $files=@(Get-Strategies $path)
@@ -245,16 +286,52 @@ try{
         }finally{if($running){Start-Service -Name $serviceName}}
         exit 0
     }
+    if($Action -eq 'Edit'){
+        $request=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "ssh-tunnel-edit-$Ticket.json"
+        $stream=[IO.File]::OpenRead($request)
+        try{
+            if($stream.Length -gt 524288){throw 'Editor request too large'}
+            $data=[IO.StreamReader]::new($stream,[Text.Encoding]::UTF8).ReadToEnd() | ConvertFrom-Json
+        }finally{$stream.Dispose()}
+        $selected=$files[$Index].BaseName
+        if($data.strategy -cne $selected -or $data.path -ne $path){throw 'Strategy changed. Reopen editor.'}
+        $include=Domain-Text $data.include
+        $exclude=Domain-Text $data.exclude
+        $incFile=Join-Path $path 'lists\list-general-user.txt'
+        $excFile=Join-Path $path 'lists\list-exclude-user.txt'
+        $oldInc=[IO.File]::ReadAllBytes($incFile)
+        $oldExc=[IO.File]::ReadAllBytes($excFile)
+        $previous=$edits
+        $edits=@($edits | Where-Object {$_.strategy -cne $selected})
+        foreach($rule in $data.rules){
+            if($rule.name -isnot [string] -or $rule.name -cnotmatch '\A[A-Za-z0-9 _.-]{1,80}\z'){throw 'Invalid rule'}
+            $edits+=@{strategy=$selected;name=$rule.name;disabled=[bool]$rule.disabled;repeats=[int]$rule.repeats}
+        }
+        $null=Read-Strategy $files[$Index]
+    }
     Stop-OwnService
     try{
+        if($Action -eq 'Edit'){
+            [IO.File]::WriteAllText($incFile,$include+[Environment]::NewLine)
+            [IO.File]::WriteAllText($excFile,$exclude+[Environment]::NewLine)
+            $state | Add-Member -Force NoteProperty edits $edits
+            if([IO.File]::Exists($report)){[IO.File]::Delete($report)}
+        }
         Set-Strategy $Index ($running -or $Action -eq 'Start')
+        $state.index=$Index;$state.auto=$Auto;$state.game=$Game
+        Save-JsonFile $state $statePath
     }catch{
+        Stop-OwnService
+        if($Action -eq 'Edit'){
+            $edits=$previous
+            [IO.File]::WriteAllBytes($incFile,$oldInc)
+            [IO.File]::WriteAllBytes($excFile,$oldExc)
+        }
+        $state=Get-Content -Raw -LiteralPath $statePath -Encoding UTF8|ConvertFrom-Json
         $Auto=$state.auto;$Game=$state.game
         Set-Strategy $state.index $running
         throw
     }
-    $state.index=$Index;$state.auto=$Auto;$state.game=$Game
-    Save-JsonFile $state $statePath
  }catch{
     $reason=$_.Exception.Message
     try{Report-Step -1 $reason}catch{}

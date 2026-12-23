@@ -1,6 +1,6 @@
 // Import only VLESS transport settings. Never execute a subscription's inbound,
 // API, filesystem, DNS, policy or routing configuration.
-use super::{Measurement, Node, BAD, UNSUP};
+use super::{Node, BAD, UNSUP};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
@@ -497,7 +497,7 @@ fn https(link: &str, target: &str, timeout: &str) -> Option<u128> {
             "--output",
             if cfg!(windows) { "NUL" } else { "/dev/null" },
             "--write-out",
-            "%{http_code} %{time_starttransfer}",
+            "%{http_code} %{time_total}",
             target,
         ])
         .stdin(Stdio::piped())
@@ -516,49 +516,17 @@ fn https(link: &str, target: &str, timeout: &str) -> Option<u128> {
     if !out.status.success() || b.stopped() {
         return None;
     }
-    let secs = std::str::from_utf8(&out.stdout)
-        .ok()?
-        .trim()
-        .strip_prefix("204 ")?
-        .parse::<f64>()
-        .ok()?;
-    Some((secs * 1000.).round().max(1.) as u128)
-}
-
-fn tcp_time(member: &Value) -> Option<u128> {
-    let dest = &member["settings"]["vnext"][0];
-    let port = u16::try_from(dest["port"].as_u64()?).ok()?;
-    let addr = (dest["address"].as_str()?, port)
-        .to_socket_addrs()
-        .ok()?
-        .find(|a| {
-            let std::net::IpAddr::V4(ip) = a.ip() else {
-                return false;
-            };
-            !ip.is_private()
-                && !ip.is_loopback()
-                && !ip.is_link_local()
-                && !ip.is_multicast()
-                && !ip.is_unspecified()
-                && !ip.is_broadcast()
-                && !matches!(ip.octets(), [198, 18 | 19, _, _])
-        })?;
-    let start = Instant::now();
-    let _socket = TcpStream::connect_timeout(&addr, Duration::from_millis(1500)).ok()?;
-    Some(start.elapsed().as_millis().max(1))
+    super::response_ms(&out.stdout)
 }
 
 // A fresh balancer has no observations yet. Probe group members directly,
 // with bounded parallelism and no change to the user's selected server.
-pub fn probe(link: &str, target: &str) -> Option<Measurement> {
+pub fn probe(link: &str, target: &str) -> Option<u128> {
     let (_, members) = unpack(link).ok()?;
     if members.len() == 1 {
-        return https(link, target, "9")
-            .map(Measurement::Https)
-            .or_else(|| tcp_time(&members[0]).map(Measurement::Tcp));
+        return https(link, target, "9");
     }
     let started = Instant::now();
-    let mut best = None;
     for batch in members.chunks(4) {
         let round = std::thread::scope(|scope| {
             let workers = batch
@@ -567,8 +535,6 @@ pub fn probe(link: &str, target: &str) -> Option<Measurement> {
                     scope.spawn(move || {
                         let (_, single) = entry("probe", vec![m.clone()])?;
                         https(&single, target, "4")
-                            .map(Measurement::Https)
-                            .or_else(|| tcp_time(m).map(Measurement::Tcp))
                     })
                 })
                 .collect::<Vec<_>>();
@@ -577,14 +543,11 @@ pub fn probe(link: &str, target: &str) -> Option<Measurement> {
                 .filter_map(|w| w.join().ok().flatten())
                 .min()
         });
-        best = best.into_iter().chain(round).min();
-        if matches!(best, Some(Measurement::Https(_)))
-            || started.elapsed() >= Duration::from_secs(12)
-        {
-            break;
+        if round.is_some() || started.elapsed() >= Duration::from_secs(12) {
+            return round;
         }
     }
-    best
+    None
 }
 
 pub fn merge(mut links: Vec<(Node, String)>, extra: Vec<(Node, String)>) -> Vec<(Node, String)> {
@@ -615,15 +578,6 @@ pub fn merge(mut links: Vec<(Node, String)>, extra: Vec<(Node, String)>) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn prefer_verified_https_over_tcp() {
-        use Measurement::*;
-        assert_eq!(
-            [Tcp(5), Https(700), Https(240)].into_iter().min(),
-            Some(Https(240))
-        );
-        assert_eq!([Tcp(40), Tcp(10)].into_iter().min(), Some(Tcp(10)));
-    }
 
     #[cfg(target_os = "macos")]
     #[test]

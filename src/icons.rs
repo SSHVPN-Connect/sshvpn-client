@@ -112,6 +112,7 @@ pub(super) fn action_icon(label: &str) -> Option<Icon> {
         "Готово" | "Применить" => glyph!("check"),
         s if s.starts_with("Сохранить") => glyph!("save"),
         s if s.starts_with("Скачать") || s.starts_with("Save .") => glyph!("download"),
+        "Пинг всех" | "Ping all" => glyph!("gauge"),
         s if s.starts_with("Проверить") || s.starts_with("Check ") => glyph!("gauge"),
         s if s.starts_with("Настроить ") || s.starts_with("Set up ") => glyph!("settings"),
         s if s.starts_with("Добавить") || s.starts_with("Add ") => glyph!("plus"),

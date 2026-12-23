@@ -649,6 +649,7 @@ fn double_click_connects_selected_subscription_node() {
     let profile = crate::SavedProfile {
         mode: Mode::Vless,
         subscription: Some(crate::vless::Subscription {
+            announcement: None,
             source: vec![],
             selected: 0,
             nodes: ["node-one", "node-two"]

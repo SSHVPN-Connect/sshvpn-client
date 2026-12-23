@@ -253,6 +253,7 @@ mod tests {
     #[test]
     fn recent_nodes_keep_original_indices_after_refresh() {
         let mut sub = crate::vless::Subscription {
+            announcement: None,
             source: vec![],
             selected: 0,
             nodes: ["A", "B", "C", "D"]

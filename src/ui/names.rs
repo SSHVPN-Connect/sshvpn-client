@@ -127,11 +127,30 @@ pub(super) fn name_tip(ui: &mut Ui, label: &str) {
     ui.add(egui::Label::new(RichText::new(label).size(13.)).wrap());
 }
 
+pub(super) fn latency_color(delay: Option<crate::vless::Measurement>) -> Color32 {
+    match delay.map(|m| m.estimated_ms()) {
+        Some(0..=99) => mint(),
+        Some(100..=199) => palette(0xffd175, 0x885500),
+        Some(_) => error_color(),
+        None => muted(),
+    }
+}
+
 pub(super) fn latency_label(delay: Option<crate::vless::Measurement>) -> String {
-    use crate::vless::Measurement;
     match delay {
-        Some(Measurement::Https(v)) => format!("{v} {}", tr("мс")),
-        Some(Measurement::Tcp(v)) => format!("TCP {v} {}", tr("мс")),
+        Some(m) => format!("≈{} {}", m.estimated_ms(), tr("мс")),
         None => tr("Нет ответа").to_owned(),
     }
+}
+
+pub(super) fn node_hint(
+    node: &crate::vless::Node,
+    delay: Option<crate::vless::Measurement>,
+) -> String {
+    let mut hint = format!("{}\n{}", node.name, node.endpoint);
+    if let Some(m) = delay {
+        let label = home::local("Полное время HTTPS-запроса", "Full HTTPS request time");
+        hint.push_str(&format!("\n{label}: {} {}", m.https_ms, tr("мс")));
+    }
+    hint
 }

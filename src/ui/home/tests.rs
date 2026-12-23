@@ -19,6 +19,126 @@ fn click(ctx: &egui::Context, d: &mut Desktop, pos: egui::Pos2) {
 }
 
 #[test]
+fn subscription_menu_and_scoped_ping_at_minimum_width() {
+    for light in [false, true] {
+        let ctx = egui::Context::default();
+        let mut d = super::super::tests::layout_fixture(&ctx);
+        let dir = tempfile::tempdir().unwrap();
+        d.client.directory = Ok(dir.path().into());
+        d.animate_connection = false;
+        Desktop::apply_appearance(
+            &ctx,
+            &Appearance {
+                light,
+                ..Default::default()
+            },
+        );
+        let mut p = d.client.draft.clone();
+        p.mode = Mode::Vless;
+        p.name = "Wizard".into();
+        p.subscription = Some(crate::vless::Subscription {
+            announcement: Some(
+                crate::credentials::encrypt("Account 123\nUnlimited\n30 GB\nHelp").unwrap(),
+            ),
+            source: vec![],
+            selected: 0,
+            nodes: (0..32)
+                .map(|i| crate::vless::Node {
+                    name: format!("Server {i}"),
+                    endpoint: format!("node-{i}.example.org:443"),
+                })
+                .collect(),
+        });
+        d.client.profiles.entries[0] = p.clone();
+        p.name = "Other".into();
+        p.subscription.as_mut().unwrap().nodes.truncate(3);
+        d.client.profiles.entries.push(p);
+        d.client.load_selection();
+        d.start_home();
+        d.home.demo = Some(Demo::Online);
+        for height in [520., 660., 900.] {
+            let frame = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., height))),
+                    ..Default::default()
+                },
+                |ctx| d.paint(ctx),
+            );
+            let mut rates = 0;
+            for shape in frame.shapes {
+                if let egui::Shape::Text(t) = shape.shape {
+                    let text = &t.galley.job.text;
+                    if text.starts_with("12,5 ") || text.starts_with("12.5 ") || text.starts_with("320 ") {
+                        assert!((t.pos.y + t.galley.size().y / 2. - 31.).abs() < 2.);
+                        rates += 1;
+                    }
+                }
+            }
+            assert_eq!(rates, 2);
+        }
+        d.home.demo = None;
+        click(&ctx, &mut d, pos2(550., 251.));
+        let draw = |d: &mut Desktop| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+                    ..Default::default()
+                },
+                |ctx| d.paint(ctx),
+            )
+        };
+        draw(&mut d);
+        let frame = draw(&mut d);
+        let target = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t)
+                    if t.pos.y < 400. && t.galley.job.text == "node-1.example.org:443" =>
+                {
+                    let center = t.pos + t.galley.size() * 0.5;
+                    assert!(s.clip_rect.contains(center));
+                    Some(center)
+                }
+                _ => None,
+            })
+            .expect("second node in open popup");
+        assert!(ctx.memory(|m| m.any_popup_open()));
+        click(&ctx, &mut d, target);
+        assert_eq!(d.client.draft.subscription.as_ref().unwrap().selected, 1);
+        assert_eq!(d.client.draft.connection.server, "node-1.example.org:443");
+        assert!(d.client.tunnel.is_none());
+        assert_eq!(
+            crate::Profiles::load(dir.path()).unwrap().entries[0]
+                .subscription
+                .as_ref()
+                .unwrap()
+                .selected,
+            1
+        );
+        let frame = draw(&mut d);
+        for expected in [
+            "Account 123",
+            "Unlimited",
+            "30 GB",
+            "Help",
+            "node-1.example.org:443",
+        ] {
+            assert!(
+                frame
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape,egui::Shape::Text(t)
+                if t.galley.job.text==expected && s.clip_rect.contains(t.pos+t.galley.size()*0.5))),
+                "missing {expected}"
+            );
+        }
+        click(&ctx, &mut d, pos2(600., 374.));
+        assert_eq!(d.latency.total, 32);
+    }
+}
+
+#[test]
 fn protocol_menu_applies_ssh_mode_without_connecting() {
     let ctx = egui::Context::default();
     let mut d = super::super::tests::layout_fixture(&ctx);
