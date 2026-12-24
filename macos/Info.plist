@@ -5,6 +5,8 @@
  <key>CFBundleExecutable</key><string>ssh-tunnel</string>
  <key>CFBundleIdentifier</key><string>com.sshvpn-connect.ssh-tunnel</string>
  <key>CFBundleName</key><string>SSH Tunnel</string>
+ <key>CFBundleDisplayName</key><string>SSH Tunnel</string>
+ <key>CFBundleDevelopmentRegion</key><string>en</string>
  <key>CFBundlePackageType</key><string>APPL</string>
  <key>CFBundleIconFile</key><string>Icon</string>
  <key>CFBundleShortVersionString</key><string>@VERSION@</string>

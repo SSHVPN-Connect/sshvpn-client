@@ -9,6 +9,33 @@ impl Drop for Child {
 }
 
 use super::*;
+
+fn prepare_with(
+    p: SavedProfile,
+    input: &str,
+    fetch: impl FnOnce(&str) -> Result<Vec<u8>, String>,
+) -> Result<SavedProfile, String> {
+    prepare_using(p, input, fetch, |_| Err(EMPTY.into()))
+}
+
+#[test]
+fn subscription_title_and_compatible_fallback() {
+    let url = "https://example.org/sub/test";
+    let p = SavedProfile { mode: Mode::Vless, ..Default::default() };
+    let title = STANDARD.encode("Моя подписка");
+    let alt = format!("HTTP/2 200\r\nProfile-Title: base64:{title}\r\n\r\n{URI}#Node");
+    let mut p = prepare_using(p, url, |_| Ok(b"<html></html>".to_vec()), |_| Ok(alt.into_bytes())).unwrap();
+    assert_eq!(p.name, "Моя подписка");
+    assert_eq!(p.subscription.as_ref().unwrap().nodes.len(), 1);
+    p.name = "My name".into();
+    let raw = format!("HTTP/2 200\r\nProfile-Title: New\r\n\r\n{URI}#Node");
+    let p = prepare_using(p, url, |_| Ok(raw.into_bytes()), |_| panic!("unexpected retry")).unwrap();
+    assert_eq!(p.name, "My name");
+    let unsafe_title = format!("HTTP/2 200\r\nProfile-Title: {url}\r\n\r\n{URI}");
+    let p = prepare_with(SavedProfile::default(), url, |_| Ok(unsafe_title.into_bytes())).unwrap();
+    assert_eq!(p.name, "example.org");
+}
+
 use std::{net::TcpStream, time::Instant};
 #[test]
 fn proxied_get_estimates_ping_only_for_successful_checks() {
@@ -244,18 +271,22 @@ fn probe_requires_authenticated_vless_and_http_204() {
     });
     let job = crate::tunnel_job::TunnelJob::new().unwrap();
     drop(srv);
-    let mut server = Child(
-        job.spawn(
+    let server = job
+        .spawn(
             Command::new(engine)
                 .args(["run", "-c", "stdin"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null()),
         )
-        .unwrap(),
-    );
+        .unwrap();
+    #[cfg(windows)]
+    let mut guard = Child(server);
+    #[cfg(windows)]
+    let server = &mut guard.0;
+    #[cfg(target_os = "macos")]
+    let mut server = server;
     server
-        .0
         .stdin
         .take()
         .unwrap()
@@ -447,5 +478,39 @@ fn windows_xhttp_bridge_roundtrip() {
         }
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(30));
+    }
+}
+
+// Run explicitly with a subscription URL on stdin. Never log links or node names.
+#[test]
+#[ignore = "requires a live HTTPS subscription on stdin"]
+fn live_subscription_import() {
+    let mut source = String::new();
+    std::io::stdin().read_line(&mut source).unwrap();
+    let mut profile = prepare(SavedProfile { mode: Mode::Vless, ..Default::default() }, &source)
+        .expect("subscription import");
+    let sub = profile.subscription.as_ref().unwrap();
+    let count = sub.nodes.len();
+    let groups = sub.nodes.iter().filter(|n| n.endpoint.starts_with("JSON · ")).count();
+    let secret = credentials::decrypt(profile.encrypted_secret.as_ref().unwrap()).unwrap();
+    let mut xray_count = 0;
+    let mut sample = None;
+    for i in 0..count {
+        profile.subscription.as_mut().unwrap().selected = i;
+        let link = selected_link(&profile, secret.clone()).unwrap();
+        if link.starts_with('{') {
+            xray_count += 1;
+        } else {
+            assert!(parse(&link).is_ok());
+            sample.get_or_insert(link);
+        }
+    }
+    eprintln!("entries={count} groups={groups} xray={xray_count}");
+    assert!(count > 0);
+    if let Some(engine) = std::env::var_os("SSH_TUNNEL_LIVE_SING_BOX") {
+        let link = sample.expect("no sing-box node");
+        let ms = probe(std::path::Path::new(&engine), &link, "https://cp.cloudflare.com/generate_204");
+        eprintln!("HTTPS 204: {ms:?}");
+        assert!(ms.is_some());
     }
 }

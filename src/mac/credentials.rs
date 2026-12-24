@@ -2,8 +2,11 @@ use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
 };
-use std::{ffi::c_void, io, ptr};
+use std::io;
+#[cfg(not(test))]
+use std::{ffi::c_void, ptr};
 
+#[cfg(not(test))]
 #[link(name = "Security", kind = "framework")]
 extern "C" {
     fn SecKeychainFindGenericPassword(
@@ -33,6 +36,15 @@ fn random<const N: usize>() -> io::Result<[u8; N]> {
     getrandom::fill(&mut b).map_err(|e| io::Error::other(e.to_string()))?;
     Ok(b)
 }
+// Unit tests must never read or create the user's Keychain entry.
+#[cfg(test)]
+fn cipher(_: bool) -> io::Result<Aes256Gcm> {
+    static KEY: std::sync::LazyLock<[u8; 32]> =
+        std::sync::LazyLock::new(|| random().expect("test key"));
+    Ok(Aes256Gcm::new((&*KEY).into()))
+}
+
+#[cfg(not(test))]
 fn cipher(create: bool) -> io::Result<Aes256Gcm> {
     let service = b"SSHVPN-Connect.SSH-Tunnel";
     let account = b"profile-key-v1";

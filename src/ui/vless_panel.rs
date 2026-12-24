@@ -1,7 +1,7 @@
 use super::home::local;
 use super::*;
 
-pub(super) fn subscription_notice(ui: &mut Ui, sub: &crate::vless::Subscription) {
+fn subscription_notice(ui: &mut Ui, sub: &crate::vless::Subscription) {
     let Some(bytes) = &sub.announcement else {
         return;
     };
@@ -19,9 +19,24 @@ pub(super) fn subscription_notice(ui: &mut Ui, sub: &crate::vless::Subscription)
     }
     let width = ui.available_width();
     let tint = palette(0xffc364, 0x885000);
-    let lines = text.lines().count().clamp(1, 4);
+    let expanded = ui.data(|d| d.get_temp::<bool>(id.with("expanded")).unwrap_or(false));
+    let multiline = text.lines().count() > 1;
+    let lines = if expanded {
+        text.lines().count().clamp(1, 4)
+    } else {
+        1
+    };
     let (r, response) =
-        ui.allocate_exact_size(vec2(width, 12. + lines as f32 * 16.), Sense::hover());
+        ui.allocate_exact_size(vec2(width, 12. + lines as f32 * 16.), Sense::click());
+    if multiline {
+        if response.clicked() {
+            ui.data_mut(|d| d.insert_temp(id.with("expanded"), !expanded));
+        }
+        paint_menu_arrow(ui, r.shrink(4.), if expanded { 1. } else { 0. });
+        response
+            .clone()
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
     let p = ui.painter();
     p.rect(
         r,
@@ -32,9 +47,9 @@ pub(super) fn subscription_notice(ui: &mut Ui, sub: &crate::vless::Subscription)
     );
     let start = r.left_top() + vec2(12., 14.);
     name_text(p, start, "🔔", 13., tint);
-    let mut clipped = text.lines().count() > 4;
-    for (i, line) in text.lines().take(4).enumerate() {
-        let shown = compact_name(p, line, width - 50., 12.);
+    let mut clipped = text.lines().count() > lines;
+    for (i, line) in text.lines().take(lines).enumerate() {
+        let shown = compact_name(p, line, width - 72., 12.);
         clipped |= shown != line;
         name_text(
             p,
@@ -149,7 +164,16 @@ impl Desktop {
             return;
         };
         ui.add_space(8.);
-        ui.label(RichText::new(format!("{} · {}", tr("Узлы подписки"), sub.nodes.len())).strong());
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("{} · {}", tr("Узлы подписки"), sub.nodes.len())).strong(),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if compact_pill(ui, local("Все узлы", "All nodes"), 116., false).clicked() {
+                    self.home.expanded_nodes = Some(index);
+                }
+            });
+        });
         let id = crate::vless::probe_id(profile);
         ui.label(
             RichText::new(tr("Двойной щелчок подключает к узлу"))
@@ -157,9 +181,11 @@ impl Desktop {
                 .color(muted()),
         );
         let mut pick = None;
+        let list_height = (ui.ctx().screen_rect().height() * 0.65).max(328.);
         egui::ScrollArea::vertical()
             .id_salt(("vless-nodes", index))
-            .max_height(280.)
+            .min_scrolled_height(list_height)
+            .max_height(list_height)
             .show_rows(ui, 48., sub.nodes.len(), |ui, range| {
                 for n in range {
                     let node = &sub.nodes[n];

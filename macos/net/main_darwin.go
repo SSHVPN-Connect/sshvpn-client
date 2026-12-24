@@ -255,7 +255,7 @@ func run(c net.Conn, input io.Reader, r *request) error {
 		}
 		defer cleanup()
 	}
-	if _, e = fmt.Fprintln(c, "ready"); e != nil {
+	if _, e = fmt.Fprintln(c, "ready", name); e != nil {
 		return e
 	}
 	if dev != nil {
@@ -397,7 +397,7 @@ func vless(c net.Conn, input io.Reader, r *request) error {
 			}
 			defer cleanup()
 		}
-		if _, err := fmt.Fprintln(c, "ready"); err != nil {
+		if _, err := fmt.Fprintln(c, "ready", name); err != nil {
 			return err
 		}
 	case <-done:

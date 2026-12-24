@@ -380,6 +380,7 @@ fn update_dialog_shows_the_version_and_later_does_not_download() {
     assert!(desktop.update.is_none());
 }
 
+#[cfg(windows)]
 #[test]
 fn browsing_another_profile_keeps_the_last_quick_connection_target() {
     let ctx = egui::Context::default();

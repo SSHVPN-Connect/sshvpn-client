@@ -60,6 +60,11 @@ echo '5/5 · App and disk image'
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 sed "s/@VERSION@/$version/g" macos/Info.plist > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
+plutil -lint macos/InfoPlist.strings
+for language in en ru; do
+  mkdir -p "$res/$language.lproj"
+  cp macos/InfoPlist.strings "$res/$language.lproj/"
+done
 for size in 16 32 128 256 512; do
   sips -z "$size" "$size" assets/ssh-tunnel-logo.png --out "$work/Icon.iconset/icon_${size}x${size}.png" >/dev/null
   sips -z "$((size*2))" "$((size*2))" assets/ssh-tunnel-logo.png --out "$work/Icon.iconset/icon_${size}x${size}@2x.png" >/dev/null
@@ -67,7 +72,7 @@ done
 iconutil -c icns "$work/Icon.iconset" -o "$res/Icon.icns"
 for executable in "$bin/"*; do
   chmod 755 "$executable"
-  lipo -verify_arch arm64 "$executable"
+  lipo "$executable" -verify_arch arm64
   codesign --force --sign - "$executable"
 done
 codesign --force --options runtime --sign - "$app"

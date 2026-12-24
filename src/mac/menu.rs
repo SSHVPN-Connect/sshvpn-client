@@ -12,6 +12,8 @@ pub extern "C" fn ssh_menu_wake() {
 }
 extern "C" {
     fn ssh_menu_sync(data: *const u8, len: usize, node: *mut i32) -> i32;
+    fn ssh_menu_needs_stats(seconds: u64) -> bool;
+    fn ssh_menu_stats(seconds: u64, down: *const u8, up: *const u8);
     fn ssh_menu_hide();
     pub(super) fn ssh_menu_reveal_error();
     fn ssh_menu_open();
@@ -158,7 +160,14 @@ impl Desktop {
                 "active":ready && active.and_then(|a|a.index)==Some(index)})
             })
             .collect();
-        let model = json!({"en":en,"ready":ready,"busy":busy,"running":running,"status":status,"rows":rows});
+        let target = self.last_profile_index().or(self.client.profiles.selected).unwrap_or(0);
+        let focus = active.and_then(|a| a.index).unwrap_or(target);
+        let model = json!({
+            "en": en, "light": self.appearance.light, "ready": ready, "busy": busy,
+            "running": running, "status": status, "rows": rows, "focus": focus,
+            "disconnecting": self.client.disconnecting.is_some(),
+            "node": current.map(|(_, node)| &node.name),
+        });
         let data = serde_json::to_vec(&model).unwrap_or_default();
         let changed = data != self.menu_state;
         // Eframe calls update on the AppKit thread. Native code copies only display metadata.
@@ -172,6 +181,14 @@ impl Desktop {
         };
         if changed {
             self.menu_state = data;
+        }
+        // Update only the three labels so a live reading never interrupts search or scrolling.
+        if ready {
+            let seconds = self.connected_since.map_or(0, |t| t.elapsed().as_secs());
+            if unsafe { ssh_menu_needs_stats(seconds) } {
+                let [down, up] = self.menu_rates(ctx).map(|s| std::ffi::CString::new(s).unwrap());
+                unsafe { ssh_menu_stats(seconds, down.as_ptr().cast(), up.as_ptr().cast()) };
+            }
         }
         if action == 0 || self.closing {
             return;
@@ -187,9 +204,7 @@ impl Desktop {
                 ctx.request_repaint();
                 return;
             } else if action == -1 {
-                self.last_profile_index()
-                    .or(self.client.profiles.selected)
-                    .or(Some(0))
+                Some(target)
             } else {
                 usize::try_from(action - 1).ok()
             };

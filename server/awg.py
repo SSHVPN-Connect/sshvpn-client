@@ -191,6 +191,21 @@ def manage(req):
     if action == "create" and req.get("auto_name"):
         name = device_name(name, table)
         reply["device_name"] = name
+    labels = {c["clientId"]: c.get("userData", {}).get("clientName") for c in table}
+    if not req.get("auto_name") and req["action"] == "setup" and req.get("device") in ("Mac", "Windows"):
+        taken = {(label or "").casefold() for label in labels.values()}
+        if name.casefold() in taken:
+            if not any(k in peers and (v or "").casefold() == name.casefold()
+                       for k, v in labels.items()):
+                raise ValueError("Profile exists in clientsTable but has no active peer")
+            # Discovery only. A separate create/register requires user confirmation.
+            for number in range(1, len(taken) + 2):
+                suffix = " · " + req["device"] + (f" {number}" if number > 1 else "")
+                candidate = name[:64 - len(suffix)].rstrip() + suffix
+                if candidate.casefold() not in taken:
+                    reply["suggested_name"] = candidate
+                    break
+            action = "list"
     if action in ("create", "register", "rename"):
         if not name or len(name) > 64 or not name.isprintable():
             raise ValueError("Invalid name")

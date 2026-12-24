@@ -113,10 +113,14 @@ impl Meter {
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         {
-            let _ = client;
-            self.record(None);
+            let bytes = match client.tunnel.as_ref()? {
+                Connection::Awg(session) => session.traffic_bytes(),
+                Connection::Vpn(vpn) => vpn.0.traffic_bytes(),
+                Connection::Socks(_) => unreachable!("SOCKS sampled above"),
+            };
+            self.record(bytes.map(|bytes| Sample { time: now, bytes }));
         }
         self.rates
     }
@@ -143,7 +147,7 @@ fn adapter_sample(alias: &str) -> Option<Sample> {
     })
 }
 
-fn format_rate(bytes: f64, english: bool) -> String {
+pub(super) fn format_rate(bytes: f64, english: bool) -> String {
     let units = if english {
         ["B/s", "KB/s", "MB/s", "GB/s"]
     } else {

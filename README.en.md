@@ -44,6 +44,8 @@ The container is named `ssh-tunnel-vless-<port>`. The directory `/var/lib/ssh-tu
 
 ## VLESS subscriptions
 
+Choose **Create profile → Subscription → Paste**, then click **Add subscription**. Use the HTTPS URL from your provider, including a URL issued for Happ. Leave the name blank to use the subscription title or the provider’s domain. Select a node and connect once the list loads. Keep the URL private because it grants access to the subscription.
+
 On Windows and macOS, you can import an XHTTP `vless://` link or an HTTPS subscription with compatible Xray JSON groups. For automatic selection groups, the client checks multiple servers.
 
 Select a node or click **Refresh subscription** on the home screen. **Ping all** checks only the current subscription. The client sends an HTTPS GET through each node to `https://cp.cloudflare.com/generate_204`. For HTTP 204 responses, it divides the request time by 3.3 and marks the estimated ping with ≈. Hover over a node in the list to see the full duration. Failed checks show “No reply”.
