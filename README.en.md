@@ -23,13 +23,15 @@ SSH Tunnel is a client for Windows x64 and Apple Silicon Macs (experimental) for
 
 ## Profiles
 
+On first launch in Windows 5.2.4, choose **Import profile** for an invitation, link, subscription or AWG file. Choose **My server** to enter SSH credentials once. With root access, the client checks existing AWG and VLESS services and groups compatible connections under one profile.
+
 You can expand several profile groups in the sidebar. A crown marks profiles that can manage a server. Browsing another profile keeps your current connection active. Connecting to a new profile disconnects the previous one and displays a notification.
 
 On Windows, closing the window minimizes the client to the system tray. Choose **Exit** from the tray menu to disconnect and quit. The client checks for updates at startup and keeps profiles across upgrades.
 
 ## Self-hosted VLESS
 
-Open **New profile → VLESS → Self-hosted**. Enter a profile name, a Linux server address and root SSH credentials (password or key). Python 3 and Docker are required. On systems with apt and systemd the app can install docker.io. Allow inbound TCP traffic on the selected port (443 by default) in your firewall and hosting provider settings.
+Open **New profile → Self-hosted → VLESS**. Enter a profile name, a Linux server address and root SSH credentials (password or key). Python 3 and Docker are required. On systems with apt and systemd the app can install docker.io. Allow inbound TCP traffic on the selected port (443 by default) in your firewall and hosting provider settings.
 
 | Transport | Required settings |
 |---|---|
@@ -81,9 +83,9 @@ The [macOS client](macos/README.md) includes a system network service and stores
 
 ## Self-hosted AmneziaWG
 
-Choose **New profile → AWG → Self-hosted**, enter a device name, Linux server address and root SSH credentials (port 22), then select **Set up AWG**. The server needs Python 3, Docker and `/dev/net/tun`. On apt-based systems with systemd the wizard can install `docker.io`. Allow the UDP port shown in the AWG endpoint through any cloud firewall.
+Choose **New profile → Self-hosted → AWG**, enter a device name, Linux server address and root SSH credentials (port 22), then select **Set up AWG**. The server needs Python 3, Docker and `/dev/net/tun`. On apt-based systems with systemd the wizard can install `docker.io`. Allow the UDP port shown in the AWG endpoint through any cloud firewall.
 
-The wizard saves an SSH owner profile and an AWG device profile. Use **Users → Manage** in the device profile or **Connection → AmneziaWG → Manage** in the owner profile to create, rename or revoke peers. The wizard prefers a running `amnezia-awg2` container over `amnezia-awg`. Select a container in the manager when both are installed.
+The wizard saves an SSH owner profile and an AWG device profile. Use **Users → Manage** in the device profile or **Connection → AmneziaWG → Manage** in the owner profile to create, rename or revoke peers. The client supports running `amnezia-awg2` and `amnezia-awg` containers. When both are running, select one in the AWG tab.
 
 To regenerate a configuration, click the key icon in the user row and confirm. The name and IP stay the same. The old configuration stops working. Copy the new `.conf` from the same row and send it to the device owner over a secure channel.
 

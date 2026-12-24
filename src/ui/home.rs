@@ -485,14 +485,24 @@ impl Desktop {
         } else {
             (rect.height() * 0.13).clamp(73., 88.)
         };
+        let welcome =
+            matches!(route, Route::Empty) && demo.is_none() && !busy && !ready && !pending;
         let mut center = rect.center();
+        if welcome {
+            center.y -= 48.;
+            p.rect_filled(rect, 0, card());
+        }
         if has_nodes {
             // Leave room under the header for the connection status and power ring.
             center.y = rect.top() + (rect.height() * 0.26).clamp(radius + 108., 190.);
         }
         let scene =
             Rect::from_center_size(center, vec2(rect.width(), 2. * (center.y - rect.top())));
-        scenery(&p, scene, self.appearance.scene, time, radius, hue, active);
+        if welcome {
+            scenery(&p, scene, 0, time, 55., hue, active);
+        } else {
+            scenery(&p, scene, self.appearance.scene, time, radius, hue, active);
+        }
         let top = rect.left_top() + vec2(24., 31.);
         let logo = Rect::from_min_size(top - vec2(0., 18.), vec2(36., 36.));
         let mut brand = ui.new_child(egui::UiBuilder::new().id_salt("home-brand").max_rect(logo));
@@ -517,9 +527,16 @@ impl Desktop {
         {
             self.home.demo = None;
             self.home.visible = false;
-            self.tools.page = 0;
+            self.tools.page = if welcome { settings::PAGE } else { 0 };
             self.profile_tab = ProfileTab::Connection;
             ui.ctx().request_repaint();
+        }
+        if welcome {
+            self.welcome_screen(ui, center);
+            return Rect::from_min_max(
+                logo.right_center() + vec2(155., -27.),
+                gear + vec2(-28., 27.),
+            );
         }
         let profiles = &self.client.profiles;
         let (name, mode) = if let Some(a) = self.client.active_profile.as_ref() {
@@ -849,6 +866,78 @@ impl Desktop {
             }
         }
         Rect::from_min_max(logo.right_center() + vec2(8., -27.), gear + vec2(-28., 27.))
+    }
+
+    fn welcome_screen(&mut self, ui: &mut Ui, center: egui::Pos2) {
+        let p = ui.painter();
+        p.text(
+            ui.max_rect().left_top() + vec2(68., 31.),
+            Align2::LEFT_CENTER,
+            if cfg!(feature = "isolated-preview") {
+                "SSH Tunnel · Preview"
+            } else {
+                "SSH Tunnel"
+            },
+            FontId::proportional(16.),
+            text_color(),
+        );
+        // Decorative mark only. The two labelled actions below own the hit targets.
+        p.circle_filled(center, 64., rail());
+        p.circle_stroke(center, 64., Stroke::new(1_f32, border()));
+        p.circle_filled(center, 55., mix(card(), accent(), 0.09));
+        p.circle_stroke(center, 55., Stroke::new(1_f32, accent()));
+        for axis in [vec2(17., 0.), vec2(0., 17.)] {
+            p.line_segment([center - axis, center + axis], Stroke::new(3_f32, accent()));
+        }
+        p.text(
+            center + vec2(0., 101.),
+            Align2::CENTER_CENTER,
+            local("Добавьте первый профиль", "Add your first profile"),
+            FontId::proportional(28.),
+            text_color(),
+        );
+        p.text(
+            center + vec2(0., 136.),
+            Align2::CENTER_CENTER,
+            local(
+                "Используйте код приглашения, ссылку или файл конфигурации.",
+                "Use an invitation code, a link or a configuration file.",
+            ),
+            FontId::proportional(15.),
+            muted(),
+        );
+        let area = Rect::from_center_size(center + vec2(0., 192.), vec2(400., 46.));
+        let mut actions = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("first-actions")
+                .max_rect(area)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        actions.spacing_mut().item_spacing.x = 12.;
+        for (page, label, width, primary) in [
+            (
+                editor::Welcome::Import,
+                local("Импортировать профиль", "Import profile"),
+                234.,
+                true,
+            ),
+            (
+                editor::Welcome::Server,
+                local("Свой сервер", "My server"),
+                154.,
+                false,
+            ),
+        ] {
+            if draw_pill(&mut actions, label, vec2(width, 44.), primary).clicked() {
+                self.new_profile();
+                if let Some(editor) = &mut self.new_profile_editor {
+                    if page == editor::Welcome::Server {
+                        editor.draft.connection.user = "root".into();
+                    }
+                    self.welcome = Some(page);
+                }
+            }
+        }
     }
 }
 

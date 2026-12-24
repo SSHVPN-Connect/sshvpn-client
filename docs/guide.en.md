@@ -4,9 +4,16 @@
 
 ## Getting started
 
-Download the installer from the [latest release](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest). Choose the `.exe` for Windows x64 or the `.pkg` for Apple Silicon. Mac support is experimental. The app requires macOS 13 or later, and VLESS requires macOS 26 or later. [More about macOS](../macos/README.md).
+[Download SSH Tunnel for Windows x64](https://github.com/SSHVPN-Connect/sshvpn-client/releases/latest/download/ssh-tunnel-setup-x64.exe). The [experimental Apple Silicon package](https://github.com/SSHVPN-Connect/sshvpn-client/releases/download/v5.1.2/ssh-tunnel-macos-arm64.pkg) is distributed separately. [More about macOS](../macos/README.md).
 
-Open **New profile** in the sidebar. Choose the option that matches what you have.
+On Windows 5.2.4, the first screen offers two ways to get started.
+
+- **Import profile** detects an SSH Tunnel invitation, a VLESS link, an HTTPS subscription or an AWG configuration. Paste the text or open a `.conf` file, then choose **Continue**.
+- **My server** takes one SSH login. Enter the profile name, host and credentials, then choose **Add server**. A root login sets up missing SSH Tunnel components and checks Docker for AWG and VLESS. Other accounts save SSH only.
+
+If exactly one supported AWG container is running, the client registers a device such as `Admin 22SSH (Windows 11)` on the server. It also imports a single running VLESS container managed by SSH Tunnel. Both connections stay in the same profile. If several containers qualify for one protocol, open that protocol’s tab to choose one. Missing AWG and VLESS services are not installed automatically.
+
+For additional profiles, use **New profile** in the sidebar.
 
 | What you have | Choose | What you get |
 | --- | --- | --- |

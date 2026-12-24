@@ -81,6 +81,7 @@ impl Form {
         owner: SavedProfile,
         secret: String,
         progress: crate::invites::SetupProgress,
+        existing: Option<String>,
     ) -> Result<JoinHandle<Result<SavedProfile, String>>, String> {
         if owner.name.trim().is_empty() {
             return Err("Enter a profile name.".into());
@@ -94,8 +95,43 @@ impl Form {
         if !owner.manages_server() {
             return Err(tr("Для установки VLESS нужен root.").into());
         }
-        let domain = self.domain.trim().to_ascii_lowercase();
         let host = owner.connection.server.trim_end_matches('.');
+        let data = if let Some(name) = existing {
+            serde_json::json!({"host":host,"existing":name})
+        } else {
+            self.parameters_json(host)?
+        };
+        let command = format!("python3 -I -B - {}", STANDARD.encode(data.to_string()));
+        Ok(thread::spawn(move || {
+            #[derive(serde::Deserialize)]
+            struct Reply {
+                link: String,
+            }
+            let reply: Reply = crate::invites::exchange_tracked(
+                &owner.connection,
+                owner.authentication == Authentication::Password,
+                secret,
+                (&command, include_str!("../server/vless.py")),
+                900,
+                false,
+                Some(progress),
+            )?;
+            if !reply.link.starts_with("vless://") {
+                return Err("Invalid VLESS response".into());
+            }
+            crate::vless::prepare(
+                SavedProfile {
+                    name: owner.name,
+                    mode: Mode::Vless,
+                    ..Default::default()
+                },
+                &reply.link,
+            )
+        }))
+    }
+
+    fn parameters_json(&self, host: &str) -> Result<serde_json::Value, String> {
+        let domain = self.domain.trim().to_ascii_lowercase();
         if domain.len() > 253
             || !domain.contains('.')
             || domain.split('.').any(|s| {
@@ -125,34 +161,7 @@ impl Form {
         if mode.ends_with("-reality") && port == 443 && host.eq_ignore_ascii_case(&domain) {
             return Err(tr("Для REALITY укажите отдельный сайт.").into());
         }
-        let data = serde_json::json!({"host":host,"port":port,"mode":mode,"domain":domain});
-        let command = format!("python3 -I -B - {}", STANDARD.encode(data.to_string()));
-        Ok(thread::spawn(move || {
-            #[derive(serde::Deserialize)]
-            struct Reply {
-                link: String,
-            }
-            let reply: Reply = crate::invites::exchange_tracked(
-                &owner.connection,
-                owner.authentication == Authentication::Password,
-                secret,
-                (&command, include_str!("../server/vless.py")),
-                900,
-                false,
-                Some(progress),
-            )?;
-            if !reply.link.starts_with("vless://") {
-                return Err("Invalid VLESS response".into());
-            }
-            crate::vless::prepare(
-                SavedProfile {
-                    name: owner.name,
-                    mode: Mode::Vless,
-                    ..Default::default()
-                },
-                &reply.link,
-            )
-        }))
+        Ok(serde_json::json!({"host":host,"port":port,"mode":mode,"domain":domain}))
     }
 }
 

@@ -173,7 +173,42 @@ def change(target, action):
     raise ValueError("Unknown or unmanaged container")
 
 
+def discover(target, listing=None):
+    """Read-only preflight. Unknown containers are never offered for management."""
+    if target not in ("awg", "vless"):
+        raise ValueError("Invalid protocol")
+    rows = []
+    if listing is None:
+        if not shutil.which("docker"):
+            return []
+        listing = docker("ps", "-a", "--format", "{{.Names}}\t{{.Image}}")
+    for line in listing.splitlines():
+        name, image = line.split("\t", 1)
+        if target == "awg":
+            supported = name in (awg.AWG, awg.LEGACY)
+            if not supported and not re.search(r"amneziawg|(?:^|[-_/])awg\d*(?:$|[-_/:])",
+                                               name + "/" + image, re.I):
+                continue
+        else:
+            match = re.fullmatch(r"ssh-tunnel-vless-([1-9][0-9]{0,4})", name)
+            if not match and not re.search("xray|vless", name + "/" + image, re.I):
+                continue
+            supported = False
+        obj = json.loads(docker("inspect", "--type", "container", name))[0]
+        if obj["Name"] != "/" + name:
+            raise ValueError("Container changed")
+        if target == "vless" and match:
+            supported = vless.owned_state(match[1], obj) is not None
+        rows.append(dict(name=name, running=obj["State"]["Running"], supported=supported))
+    return rows
+
+
 def manage(action, target):
+    if action == "discover" and target == "server":
+        listing = docker("ps", "-a", "--format", "{{.Names}}\t{{.Image}}") if shutil.which("docker") else ""
+        return {kind: discover(kind, listing) for kind in ("awg", "vless")}
+    if action == "discover":
+        return dict(rows=discover(target))
     import fcntl
     with contextlib.ExitStack() as stack:
         if target and target != "flux":

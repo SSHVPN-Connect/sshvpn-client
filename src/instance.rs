@@ -20,7 +20,9 @@ pub struct Instance(OwnedHandle);
 
 impl Instance {
     pub fn name() -> Vec<u16> {
-        let name = if cfg!(debug_assertions) {
+        let name = if cfg!(feature = "isolated-preview") {
+            r"Local\SSHVPN-Connect.SshTunnel.Preview524"
+        } else if cfg!(debug_assertions) {
             r"Local\SSHVPN-Connect.SshTunnel.Debug"
         } else {
             r"Local\SSHVPN-Connect.SshTunnel"

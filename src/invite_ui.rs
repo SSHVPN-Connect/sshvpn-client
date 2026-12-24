@@ -439,6 +439,13 @@ impl InviteUi {
         }
     }
 
+    pub fn open_code(&mut self, code: String) {
+        self.open(Operation::Import);
+        if self.is_import_open() && self.worker.is_none() {
+            self.code = code;
+        }
+    }
+
     pub fn open(&mut self, operation: Operation) {
         if self.worker.is_none() && !matches!(self.result, Some(Completion::Imported(_))) {
             *self = Self {

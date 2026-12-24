@@ -135,6 +135,16 @@ def client_config(header, address, private, public, psk, port):
             f"AllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\nEndpoint = {{host}}:{port}\n")
 
 
+def device_name(base, table):
+    used = {c.get("userData", {}).get("clientName", "").casefold() for c in table}
+    name = base
+    number = 2
+    while name.casefold() in used:
+        name = f"{base} ({number})"
+        number += 1
+    return name
+
+
 def manage(req):
     action = req["action"]
     if action == "setup":
@@ -178,6 +188,9 @@ def manage(req):
     reply = {"containers": containers, "container": container, "port": port}
     key = req.get("id")
     name = req.get("name", "").strip()
+    if action == "create" and req.get("auto_name"):
+        name = device_name(name, table)
+        reply["device_name"] = name
     if action in ("create", "register", "rename"):
         if not name or len(name) > 64 or not name.isprintable():
             raise ValueError("Invalid name")

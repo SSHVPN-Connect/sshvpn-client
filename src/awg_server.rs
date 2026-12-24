@@ -419,6 +419,7 @@ struct Reply {
     config: Option<String>,
     key: String,
     revision: String,
+    device_name: Option<String>,
 }
 
 fn request(owner: &SavedProfile, args: serde_json::Value) -> Result<Reply, String> {
@@ -500,20 +501,75 @@ fn register(
 
 pub(super) struct Setup {
     owner: SavedProfile,
-    profile: SavedProfile,
+    pub(super) profile: SavedProfile,
     reply: Reply,
+}
+
+#[cfg(windows)]
+fn device_os() -> String {
+    let query = |value: &str| {
+        let out = crate::diagnostics::launch(crate::tunnel::system_program("reg.exe").ok()?)
+            .args([
+                "query",
+                r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+                "/v",
+                value,
+            ])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        Some(
+            String::from_utf8_lossy(&out.stdout)
+                .split_once("REG_SZ")?
+                .1
+                .trim()
+                .to_owned(),
+        )
+    };
+    let product = query("ProductName").unwrap_or_default();
+    if product.starts_with("Windows Server") {
+        return product;
+    }
+    match query("CurrentBuildNumber").and_then(|b| b.parse::<u32>().ok()) {
+        Some(22000..) => "Windows 11".into(),
+        Some(10240..) => "Windows 10".into(),
+        _ => "Windows".into(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn device_os() -> String {
+    std::process::Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|v| v.trim().split('.').next()?.parse::<u32>().ok())
+        .map_or_else(|| "macOS".into(), |major| format!("macOS {major}"))
 }
 
 pub(super) fn setup(
     owner: SavedProfile,
     progress: crate::invites::SetupProgress,
+    existing: Option<String>,
 ) -> Result<Setup, String> {
+    let device = format!("Admin 22SSH ({})", device_os());
+    let action = if existing.is_some() {
+        "create"
+    } else {
+        "setup"
+    };
     let reply = tracked_request(
         &owner,
-        json!({"action":"setup","name":owner.name}),
+        json!({"action":action,"name":device,"container":existing,"auto_name":true}),
         Some(progress),
     )?;
-    let (reply, profile) = register(&owner, owner.name.clone(), reply)?;
+    let name = reply.device_name.clone().unwrap_or(device);
+    let (reply, mut profile) = register(&owner, name, reply)?;
+    profile.name = owner.name.clone();
     Ok(Setup {
         owner,
         profile,

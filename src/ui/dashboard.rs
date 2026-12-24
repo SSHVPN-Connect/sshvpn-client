@@ -1373,11 +1373,7 @@ fn method_preview(ui: &mut Ui, mode: Mode, profile: Option<&crate::SavedProfile>
             right_actions(ui, |ui| {
                 compact_pill(
                     ui,
-                    if awg {
-                        "Настроить AWG"
-                    } else {
-                        "Настроить VLESS"
-                    },
+                    server_access::lang("Проверить сервер", "Check server"),
                     176.,
                     true,
                 );

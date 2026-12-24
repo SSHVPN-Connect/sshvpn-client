@@ -899,11 +899,8 @@ fn profile_controls_align_in_both_themes() {
                         assert!((center("Конфигурация AWG") - center("Открыть .conf")).abs() <= 1.);
                     }
                     if page == "xray" {
-                        assert!((center("Настроить VLESS") - center("Отмена")).abs() <= 1.);
-                        assert!(
-                            center("Транспорт VLESS · TCP + REALITY + Vision · TCP 443")
-                                < center("Пароль SSH")
-                        );
+                        assert!((center("Проверить сервер") - center("Отмена")).abs() <= 1.);
+                        assert!(center("Пароль SSH") < center("Отмена"));
                     }
                 } else if matches!(page, "apps" | "routes" | "CIDR") {
                     assert!((center("Сохранить") - center("Отмена")).abs() <= 1.);
@@ -1207,7 +1204,8 @@ fn dashboard_and_editor_paint_the_figma_assets() {
                 .unwrap()
                 .password
                 .is_empty());
-            assert!(has_label(&wizard, "Настроить AWG"));
+            assert!(has_label(&wizard, "Проверить сервер"));
+            assert!(!has_label(&wizard, "Настроить AWG"));
             assert!(has_label(&wizard, "Адрес SSH"));
             desktop.new_profile_editor.as_mut().unwrap().password = "sample password".into();
         }
@@ -1746,12 +1744,12 @@ fn managed_awg_uses_vault_for_all_methods_without_creating_ssh_profiles() {
         ("OpenFlux", "OpenFlux · home.example.com", None),
         (
             "VLESS",
-            "Настроить VLESS",
+            "Проверить сервер",
             Some("OpenFlux · home.example.com"),
         ),
         ("AWG", "Сервер AWG", None),
-        ("VLESS", "Настроить VLESS", Some("Сервер AWG")),
-        ("VLESS", "Настроить VLESS", None),
+        ("VLESS", "Проверить сервер", Some("Сервер AWG")),
+        ("VLESS", "Проверить сервер", None),
     ] {
         let pos = frame
             .shapes

@@ -1,4 +1,38 @@
 use super::*;
+#[test]
+fn onboarding_actions_are_separate_from_the_decorative_plus() {
+    for (x, page) in [
+        (270., editor::Welcome::Import),
+        (460., editor::Welcome::Server),
+    ] {
+        let ctx = egui::Context::default();
+        let mut d = super::super::tests::layout_fixture(&ctx);
+        d.client.profiles = Default::default();
+        d.client.load_selection();
+        d.client.editing = false;
+        d.start_home();
+        click(&ctx, &mut d, pos2(350., 212.));
+        assert!(d.new_profile_editor.is_none());
+        click(&ctx, &mut d, pos2(x, 404.));
+        assert!(d.welcome == Some(page));
+        assert!(d.new_profile_editor.is_some());
+        if page == editor::Welcome::Server {
+            assert_eq!(
+                d.new_profile_editor.as_ref().unwrap().draft.connection.user,
+                "root"
+            );
+            let frame = idle_frame(&ctx, &mut d, 1.0, vec![]);
+            let has = |s: &str| {
+                frame.shapes.iter().any(
+                    |shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.job.text == s),
+                )
+            };
+            assert!(has("Адрес SSH") && has("Добавить сервер"));
+            assert!(!has("Протокол") && !has("AWG") && !has("VLESS"));
+        }
+        click(&ctx, &mut d, pos2(12., 12.));
+    }
+}
 fn click(ctx: &egui::Context, d: &mut Desktop, pos: egui::Pos2) {
     for pressed in [None, Some(true), Some(false)] {
         let mut input = egui::RawInput {
@@ -68,7 +102,10 @@ fn subscription_menu_and_scoped_ping_at_minimum_width() {
             for shape in frame.shapes {
                 if let egui::Shape::Text(t) = shape.shape {
                     let text = &t.galley.job.text;
-                    if text.starts_with("12,5 ") || text.starts_with("12.5 ") || text.starts_with("320 ") {
+                    if text.starts_with("12,5 ")
+                        || text.starts_with("12.5 ")
+                        || text.starts_with("320 ")
+                    {
                         assert!((t.pos.y + t.galley.size().y / 2. - 31.).abs() < 2.);
                         rates += 1;
                     }
@@ -392,8 +429,9 @@ fn home_first_run_opens_profile_creator() {
     d.client.load_selection();
     d.client.editing = false;
     d.start_home();
-    click(&ctx, &mut d, pos2(350., 260.));
+    click(&ctx, &mut d, pos2(270., 404.));
     assert!(d.new_profile_editor.is_some());
+    assert!(d.welcome == Some(editor::Welcome::Import));
     assert!(d.client.tunnel.is_none());
 }
 

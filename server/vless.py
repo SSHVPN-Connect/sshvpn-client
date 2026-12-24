@@ -87,7 +87,31 @@ def link(state, host):
     return f"vless://{uid}@{host}:{state['args']['port']}?{state['query']}#VLESS"
 
 
+def owned_state(port, obj):
+    path = ROOT / port / "state.json"
+    if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
+        return None
+    state = json.loads(path.read_text())
+    token = (obj["Config"].get("Labels") or {}).get("ssh-tunnel.owner")
+    if token and token == state.get("token") and str(state["args"]["port"]) == port:
+        return state
+    return None
+
+
+def existing_link(name, host):
+    match = re.fullmatch(r"ssh-tunnel-vless-([1-9][0-9]{0,4})", name)
+    if not match:
+        raise ValueError("Invalid VLESS container")
+    obj = json.loads(run("docker", "inspect", "--type", "container", name))[0]
+    state = owned_state(match[1], obj)
+    if not state or obj["Name"] != "/" + name or not obj["State"]["Running"]:
+        raise ValueError("VLESS service changed. Check the server again.")
+    return link(state, host)
+
+
 def install(args):
+    if "existing" in args:
+        return existing_link(args["existing"], args["host"])
     import fcntl
     host = args.pop("host")
     print("@step:2", flush=True)

@@ -80,6 +80,7 @@ mod routing;
 mod selection;
 mod server_access;
 mod services;
+mod discovery;
 mod settings;
 mod updates;
 mod vless_panel;
@@ -359,11 +360,13 @@ pub struct Desktop {
     openflux: openflux::Panel,
     tools: tools::Tools,
     home: home::Home,
+    welcome: Option<editor::Welcome>,
     awg_server: awg_server::Manager,
     self_hosted: bool,
     vless_host: Option<vless_server::Form>,
     hosted_access: usize,
     method_setup: bool,
+    discovery: discovery::Check,
     pending_vless_owner: Option<crate::SavedProfile>,
     setup_progress: crate::invites::SetupProgress,
     awg_setup: Option<JoinHandle<Result<awg_server::Setup, String>>>,
@@ -462,11 +465,13 @@ impl Desktop {
             openflux: Default::default(),
             tools: Default::default(),
             home: Default::default(),
+            welcome: None,
             awg_server: Default::default(),
             self_hosted: false,
             vless_host: None,
             hosted_access: 0,
             method_setup: false,
+            discovery: Default::default(),
             pending_vless_owner: None,
             setup_progress: Default::default(),
             awg_setup: None,
@@ -689,11 +694,13 @@ impl Desktop {
     }
 
     fn new_profile(&mut self) {
+        self.welcome = None;
         if self.setup_pending() {
             self.setup_minimized = false;
             return;
         }
         self.method_setup = false;
+        self.discovery = Default::default();
         self.hosted_access = 0;
         self.self_hosted = false;
         self.vless_host = None;
@@ -868,8 +875,10 @@ impl Desktop {
             std::mem::swap(&mut self.client, &mut editor);
             self.client.notices.append(&mut editor.notices);
             if !editor.editing {
+                self.welcome = None;
                 self.setup_minimized = false;
                 self.method_setup = false;
+                self.discovery = Default::default();
                 if editor.profiles.selected.is_some() {
                     self.client.profiles = editor.profiles;
                     if !background {

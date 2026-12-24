@@ -15,6 +15,58 @@ else:
 
 
 class ServiceTests(unittest.TestCase):
+    def test_server_discovery_one_listing(self):
+        names = "amnezia-awg2\tawg\nssh-tunnel-vless-443\txray"
+        def inspection(name):
+            return json.dumps([{"Name": "/" + name, "State": {"Running": True}, "Config": {}}])
+        with patch.object(svc.shutil, "which", return_value="docker"), \
+                patch.object(svc.vless, "owned_state", return_value={"token": "test"}), \
+                patch.object(svc, "docker", side_effect=[names, inspection("amnezia-awg2"), inspection("ssh-tunnel-vless-443")]) as docker:
+            found = svc.manage("discover", "server")
+            self.assertEqual(found["awg"][0]["name"], "amnezia-awg2")
+            self.assertEqual(found["vless"][0]["name"], "ssh-tunnel-vless-443")
+            self.assertEqual([c.args[0] for c in docker.call_args_list], ["ps", "inspect", "inspect"])
+        with patch.object(svc.shutil, "which", return_value=None):
+            self.assertEqual(svc.manage("discover", "server"), {"awg": [], "vless": []})
+
+    def test_device_names_preserve_existing_peers(self):
+        names = ["Admin 22ssh (Windows 11)", "Admin 22SSH (Windows 11) (2)"]
+        rows = [{"userData": {"clientName": name}} for name in names]
+        self.assertEqual(svc.awg.device_name("Admin 22SSH (Windows 11)", rows), "Admin 22SSH (Windows 11) (3)")
+        self.assertEqual(svc.awg.device_name("Admin 22SSH (macOS 15)", rows), "Admin 22SSH (macOS 15)")
+
+    def test_discover_awg_no_changes(self):
+        names = ["amnezia-awg2", "amnezia-awg", "office", "other"]
+        lines = "\n".join(name + "\t" + ("amneziavpn/amneziawg-go" if name == "office" else "image") for name in names)
+        objects = [json.dumps([{"Name": "/" + name, "State": {"Running": i != 1}}])
+                   for i, name in enumerate(names[:3])]
+        with patch.object(svc.shutil, "which", return_value="docker"), \
+                patch.object(svc, "docker", side_effect=[lines, *objects]) as docker:
+            rows = svc.manage("discover", "awg")["rows"]
+            self.assertEqual([(r["running"], r["supported"]) for r in rows],
+                             [(True, True), (False, True), (True, False)])
+            self.assertEqual([c.args[0] for c in docker.call_args_list], ["ps", "inspect", "inspect", "inspect"])
+
+    def test_existing_vless_requires_owner_and_running(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(svc.vless, "ROOT", Path(work)):
+            folder = Path(work) / "443"
+            folder.mkdir()
+            state = {"token": "test", "args": {"port": 443}, "query": "type=tcp",
+                     "config": {"inbounds": [{"settings": {"clients": [{"id": "test"}]}}]}}
+            (folder / "state.json").write_text(json.dumps(state))
+            name = "ssh-tunnel-vless-443"
+            for token, running in [("test", True), ("other", True), ("test", False)]:
+                obj = {"Name": "/" + name, "Config": {"Labels": {"ssh-tunnel.owner": token}},
+                       "State": {"Running": running}}
+                with patch.object(svc.vless, "run", return_value=json.dumps([obj])) as run:
+                    args = {"existing": name, "host": "vpn.example.org"}
+                    if token == "test" and running:
+                        self.assertTrue(svc.vless.install(args).startswith("vless://test@vpn.example.org:443"))
+                    else:
+                        with self.assertRaises(ValueError):
+                            svc.vless.install(args)
+                    run.assert_called_once_with("docker", "inspect", "--type", "container", name)
+
     def test_external_awg_lifecycle(self):
         for name in (svc.awg.AWG, svc.awg.LEGACY):
             for action in ("start", "stop", "restart", "remove"):

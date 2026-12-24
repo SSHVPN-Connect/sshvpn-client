@@ -1,6 +1,18 @@
 use super::*;
 impl Desktop {
     pub(super) fn check_for_update(&mut self, automatic: bool) {
+        if cfg!(feature = "isolated-preview") {
+            if !automatic {
+                self.client.report(
+                    Ok(()),
+                    Some(home::local(
+                        "В тестовой сборке обновления отключены.",
+                        "Updates are disabled in this preview.",
+                    )),
+                );
+            }
+            return;
+        }
         self.update_feedback = None;
         self.update = Some(UpdateJob::Check {
             automatic,

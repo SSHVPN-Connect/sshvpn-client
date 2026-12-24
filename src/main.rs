@@ -58,7 +58,9 @@ fn set_taskbar_identity() {
     unsafe extern "system" {
         fn SetCurrentProcessExplicitAppUserModelID(id: *const u16) -> i32;
     }
-    let id = if cfg!(debug_assertions) {
+    let id = if cfg!(feature = "isolated-preview") {
+        "SSHVPNConnect.SSHTunnel.Preview524"
+    } else if cfg!(debug_assertions) {
         "SSHVPNConnect.SSHTunnel.Debug"
     } else {
         "SSHVPNConnect.SSHTunnel"
@@ -173,7 +175,9 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        if debug_ui {
+        if cfg!(feature = "isolated-preview") {
+            "SSH Tunnel 5.2.4 (Preview)"
+        } else if debug_ui {
             "SSH Tunnel (Debug)"
         } else {
             "SSH Tunnel"

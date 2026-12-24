@@ -277,7 +277,11 @@ impl Profiles {
     pub fn directory() -> io::Result<PathBuf> {
         let local = std::env::var_os("LOCALAPPDATA")
             .ok_or_else(|| io::Error::other("LOCALAPPDATA is unavailable."))?;
-        Ok(PathBuf::from(local).join("SshTunnelClient"))
+        Ok(PathBuf::from(local).join(if cfg!(feature = "isolated-preview") {
+            "SshTunnelClient-Preview-524"
+        } else {
+            "SshTunnelClient"
+        }))
     }
 
     pub fn load(directory: &Path) -> io::Result<Self> {

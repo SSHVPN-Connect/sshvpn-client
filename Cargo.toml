@@ -1,7 +1,13 @@
 [package]
 name = "ssh-tunnel"
-version = "5.2.3"
+version = "5.2.4"
 edition = "2021"
+
+[features]
+isolated-preview = []
+
+[profile.preview]
+inherits = "release"
 
 [dependencies]
 aes-gcm = "0.10"

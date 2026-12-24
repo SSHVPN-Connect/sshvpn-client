@@ -1,4 +1,23 @@
+use super::server_access::lang;
 use super::*;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Welcome {
+    Import,
+    Server,
+}
+
+fn detect_import(value: &str) -> Option<ProfileSource> {
+    let value = value.trim().trim_start_matches('\u{feff}').trim_start();
+    if value.starts_with("ssh-tunnel-invite-1:") {
+        Some(ProfileSource::Invite)
+    } else if value.starts_with("https://") || value.starts_with("vless://") {
+        Some(ProfileSource::ImportVless)
+    } else if value.starts_with("vpn://") || value.lines().any(|s| s.trim() == "[Interface]") {
+        Some(ProfileSource::ImportAwg)
+    } else {
+        None
+    }
+}
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProfileSource {
     Ssh,
@@ -9,6 +28,87 @@ enum ProfileSource {
     Invite,
 }
 impl Desktop {
+    fn choose_awg_file(&mut self) {
+        let result =
+            select_file(tr("Открыть .conf"), "AmneziaWG (*.conf)\0*.conf\0\0").and_then(|path| {
+                if let Some(path) = path {
+                    if path.metadata().map_err(|e| e.to_string())?.len() > 65536 {
+                        return Err("AWG: .conf > 64 KiB".into());
+                    }
+                    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+                    if self.client.draft.name.is_empty() {
+                        self.client.draft.name = path
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+                    }
+                    self.client.password = text;
+                }
+                Ok(())
+            });
+        self.client.report(result, None);
+    }
+
+    fn first_import(&mut self, ui: &mut Ui) {
+        ui.label(lang(
+            "Вставьте приглашение SSH Tunnel, подписку, ссылку VLESS или конфигурацию AWG.",
+            "Paste an SSH Tunnel invitation, subscription, VLESS link or AWG configuration.",
+        ));
+        ui.add_space(10.);
+        text_input(
+            ui,
+            egui::TextEdit::multiline(&mut self.client.password)
+                .id_salt("first-import")
+                .password(true)
+                .desired_rows(4)
+                .char_limit(65536)
+                .hint_text("ssh-tunnel-invite-1:…  /  https://…  /  vless://…  /  vpn://…"),
+        );
+        let source = detect_import(&self.client.password);
+        let label = match source {
+            Some(ProfileSource::Invite) => lang("Приглашение SSH Tunnel", "SSH Tunnel invitation"),
+            Some(ProfileSource::ImportVless)
+                if self.client.password.trim().starts_with("https://") =>
+            {
+                lang("Подписка VLESS", "VLESS subscription")
+            }
+            Some(ProfileSource::ImportVless) => "VLESS",
+            Some(ProfileSource::ImportAwg) => "AmneziaWG",
+            _ if self.client.password.trim().is_empty() => lang(
+                "Формат определится автоматически",
+                "Format is detected automatically",
+            ),
+            _ => lang("Не удалось определить формат", "Unrecognized format"),
+        };
+        ui.colored_label(if source.is_some() { accent() } else { muted() }, label);
+        ui.add_space(12.);
+        action_row(ui, |ui| {
+            if form_action(ui, "Открыть .conf", 154., false).clicked() {
+                self.choose_awg_file();
+                return;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add_enabled_ui(source.is_some(), |ui| {
+                        form_action(ui, lang("Продолжить", "Continue"), 150., true)
+                    })
+                    .inner
+                    .clicked()
+                {
+                    if let Some(kind) = source {
+                        let input = std::mem::take(&mut self.client.password);
+                        self.set_source(kind);
+                        if kind == ProfileSource::Invite {
+                            self.invitations.open_code(input.trim().into());
+                        } else {
+                            self.client.password = input;
+                        }
+                    }
+                }
+            });
+        });
+    }
     pub(super) fn manual_profile_fields(&mut self, ui: &mut Ui) {
         Self::login_fields(ui, &mut self.client, false);
     }
@@ -170,12 +270,15 @@ impl Desktop {
             return;
         };
         let name = self.client.draft.name.clone();
+        let mut owner = p.clone();
+        owner.name = name.clone();
         self.new_profile();
         if let Some(editor) = &mut self.new_profile_editor {
             self.method_setup = true;
             editor.draft.name = name;
             self.hosted_access = login + 1;
             self.self_hosted = mode == Mode::Awg;
+            self.discovery.start(owner, self.self_hosted);
             self.vless_host = (mode == Mode::Vless).then(Default::default);
         }
     }
@@ -232,29 +335,19 @@ impl Desktop {
     }
 
     pub(super) fn profile_fields(&mut self, ui: &mut Ui) {
-        if self.vless_host.is_some() {
-            ui.colored_label(
-                muted(),
-                if ENGLISH.get() {
-                    "Docker and Xray require root access. The SSH login will be saved."
-                } else {
-                    "Для Docker и Xray нужен root. Доступ по SSH сохранится."
-                },
-            );
-            ui.add_space(6.);
-            if let Some(form) = &mut self.vless_host {
-                form.fields(ui);
+        if self.self_hosted || self.vless_host.is_some() {
+            if self.discovery.checked() {
+                self.discovery.show(ui, self.self_hosted, self.method_setup);
+                if self.discovery.missing() {
+                    if let Some(form) = &mut self.vless_host {
+                        form.fields(ui);
+                    }
+                }
+            } else {
+                ui.label(lang("Сначала проверим установленные службы через SSH от root. Доступ сохранится вместе с профилем.", "Check installed services over SSH as root first. Credentials are saved with the profile."));
+                self.hosted_credentials(ui);
             }
-            ui.add_space(8.);
-            self.hosted_credentials(ui);
             return;
-        }
-        if self.self_hosted {
-            ui.colored_label(
-                muted(),
-                tr("Для настройки нужен root. При необходимости установим Docker и AmneziaWG."),
-            );
-            ui.add_space(6.);
         }
         if self.client.draft.mode == Mode::Vless {
             field(
@@ -294,28 +387,7 @@ impl Desktop {
                 field_label(ui, "Конфигурация AWG");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if compact_pill(ui, "Открыть .conf", 136.0, false).clicked() {
-                        let result =
-                            select_file(tr("Открыть .conf"), "AmneziaWG (*.conf)\0*.conf\0\0")
-                                .and_then(|path| {
-                                    if let Some(path) = path {
-                                        if path.metadata().map_err(|e| e.to_string())?.len() > 65536
-                                        {
-                                            return Err("AWG: .conf > 64 KiB".into());
-                                        }
-                                        let text = std::fs::read_to_string(&path)
-                                            .map_err(|e| e.to_string())?;
-                                        if self.client.draft.name.is_empty() {
-                                            self.client.draft.name = path
-                                                .file_stem()
-                                                .unwrap_or_default()
-                                                .to_string_lossy()
-                                                .into_owned();
-                                        }
-                                        self.client.password = text;
-                                    }
-                                    Ok(())
-                                });
-                        self.client.report(result, None);
+                        self.choose_awg_file();
                     }
                 });
             });
@@ -357,8 +429,6 @@ impl Desktop {
                 ui.label(RichText::new(tr("Способ входа")).color(muted()));
                 badge(ui, "По приглашению", false);
             });
-        } else if self.self_hosted {
-            self.hosted_credentials(ui);
         } else {
             self.manual_profile_fields(ui);
         }
@@ -373,7 +443,23 @@ impl Desktop {
     }
 
     pub(super) fn profile_footer(&mut self, ui: &mut Ui) -> bool {
-        if self.installing_ssh() {
+        if self.installing_ssh() && self.welcome == Some(Welcome::Server) {
+            ui.label(RichText::new(lang(
+                "Настроим SSH и проверим AWG и VLESS. В работающий AWG добавим устройство Admin 22SSH.",
+                "Set up SSH and check AWG and VLESS. A running AWG service will register this device as Admin 22SSH."
+            )).size(12.).color(muted()));
+            ui.add_space(6.);
+        } else if self.welcome == Some(Welcome::Server) {
+            ui.label(
+                RichText::new(lang(
+                    "Проверка служб доступна для root. С другим логином сохраним только SSH.",
+                    "Checking services requires root. Other accounts save SSH only.",
+                ))
+                .size(12.)
+                .color(muted()),
+            );
+            ui.add_space(6.);
+        } else if self.installing_ssh() {
             ui.label(
                 RichText::new(tr(
                     "При сохранении установим компоненты VPN и приглашений на сервер.",
@@ -384,16 +470,33 @@ impl Desktop {
             ui.add_space(6.);
         }
         right_actions(ui, |ui| {
-            let (label, width) = if self.vless_host.is_some() {
+            let hosted = self.self_hosted || self.vless_host.is_some();
+            let (label, width) = if hosted && self.discovery.existing() {
+                if self.self_hosted {
+                    (lang("Использовать AWG", "Use AWG"), 195.)
+                } else {
+                    (lang("Получить профиль", "Import profile"), 195.)
+                }
+            } else if hosted && !self.discovery.missing() {
+                (lang("Проверить сервер", "Check server"), 190.)
+            } else if self.vless_host.is_some() {
                 ("Настроить VLESS", 170.)
             } else if self.self_hosted {
                 ("Настроить AWG", 160.)
+            } else if self.welcome == Some(Welcome::Server) {
+                (lang("Добавить сервер", "Add server"), 184.)
             } else if self.installing_ssh() {
                 ("Сохранить и настроить", 210.)
             } else {
                 ("Сохранить", 108.)
             };
-            if form_action(ui, label, width, true).clicked() {
+            if ui
+                .add_enabled_ui(!hosted || !self.discovery.pending(), |ui| {
+                    form_action(ui, label, width, true)
+                })
+                .inner
+                .clicked()
+            {
                 if let Err(error) = self.save_profile() {
                     flag_invalid(ui, &error);
                     self.client.report(Err(error), None);
@@ -414,10 +517,22 @@ impl Desktop {
     pub(super) fn save_profile(&mut self) -> Result<(), String> {
         self.setup_progress = Default::default();
         let progress = self.setup_progress.clone();
-        if let Some(form) = &self.vless_host {
+        if (self.self_hosted || self.vless_host.is_some())
+            && !self.discovery.missing()
+            && !self.discovery.existing()
+        {
             let owner = self.setup_owner()?;
-            self.profile_setup =
-                Some(form.start(owner.clone(), Client::connection_secret(&owner)?, progress)?);
+            self.discovery.start(owner, self.self_hosted);
+            return Ok(());
+        }
+        if let Some(form) = &self.vless_host {
+            let (owner, existing) = self.discovery.selection()?;
+            self.profile_setup = Some(form.start(
+                owner.clone(),
+                Client::connection_secret(&owner)?,
+                progress,
+                existing,
+            )?);
             self.pending_vless_owner = Some(owner);
             return Ok(());
         }
@@ -435,25 +550,65 @@ impl Desktop {
             }
             return Ok(());
         }
-        let profile = if self.self_hosted {
-            self.setup_owner()?
-        } else {
-            self.client.prepared_profile()?
-        };
         if self.self_hosted {
+            let (profile, existing) = self.discovery.selection()?;
             if self.awg_server.busy() {
                 return Err(tr("Дождитесь завершения операции AWG.").into());
             }
             if !profile.manages_server() {
                 return Err("AWG: требуется SSH-профиль root.".into());
             }
-            self.awg_setup = Some(thread::spawn(move || awg_server::setup(profile, progress)));
+            if self
+                .client
+                .profiles
+                .all()
+                .flat_map(|p| std::iter::once(p).chain(&p.methods))
+                .filter_map(|p| p.awg_peer.as_ref())
+                .any(|peer| {
+                    peer.host.eq_ignore_ascii_case(&profile.connection.server)
+                        && Some(peer.container.as_str()) == existing.as_deref()
+                })
+            {
+                return Err(lang(
+                    "Для этого контейнера уже есть профиль AWG.",
+                    "An AWG profile already exists for this container.",
+                )
+                .into());
+            }
+            self.awg_setup = Some(thread::spawn(move || {
+                awg_server::setup(profile, progress, existing)
+            }));
             return Ok(());
         }
+        let mut profile = self.client.prepared_profile()?;
         if self.client.profiles.selected.is_none() && profile.connection.user == "root" {
+            let first_server = self.welcome == Some(Welcome::Server);
+            if first_server
+                && self
+                    .client
+                    .profiles
+                    .server_slot(&profile.connection.server)
+                    .is_some()
+            {
+                return Err(lang("Сервер уже добавлен.", "Server already added.").into());
+            }
+            self.discovery.summary = Default::default();
+            let report = self.discovery.summary.clone();
+            let english = ENGLISH.get();
             let secret = Client::connection_secret(&profile)?;
             self.profile_setup = Some(thread::spawn(move || {
+                ENGLISH.set(english);
                 crate::invites::setup_server(&profile, secret, progress)?;
+                if first_server {
+                    let summary = discovery::attach_running(&mut profile).unwrap_or_else(|_| {
+                        lang(
+                            "SSH добавлен. Не удалось проверить AWG и VLESS.",
+                            "SSH added. Could not check AWG and VLESS.",
+                        )
+                        .into()
+                    });
+                    let _ = report.set(summary);
+                }
                 Ok(profile)
             }));
         } else {
@@ -515,6 +670,7 @@ impl Desktop {
     }
 
     fn set_source(&mut self, source: ProfileSource) {
+        self.discovery = Default::default();
         let keep_login = matches!(
             source,
             ProfileSource::Ssh | ProfileSource::HostAwg | ProfileSource::HostVless
@@ -581,23 +737,25 @@ impl Desktop {
             Invite => Invite,
             _ => Ssh,
         };
-        let choice = surface(rail(), 10, 4)
-            .show(ui, |ui| {
-                ui.add_enabled_ui(self.invitations.can_leave_import(), |ui| {
-                    selection_group(
-                        ui,
-                        "profile-source",
-                        group,
-                        &[
-                            (Ssh, "Свой сервер", 126.),
-                            (ImportAwg, "Импорт конфигурации", 176.),
-                            (Invite, "По приглашению", 144.),
-                        ],
-                    )
+        let choice = {
+            surface(rail(), 10, 4)
+                .show(ui, |ui| {
+                    ui.add_enabled_ui(self.invitations.can_leave_import(), |ui| {
+                        selection_group(
+                            ui,
+                            "profile-source",
+                            group,
+                            &[
+                                (Ssh, "Свой сервер", 126.),
+                                (ImportAwg, "Импорт конфигурации", 176.),
+                                (Invite, "По приглашению", 144.),
+                            ],
+                        )
+                    })
+                    .inner
                 })
                 .inner
-            })
-            .inner;
+        };
         if let Some(next) = choice {
             current = match (current, next) {
                 (HostVless, ImportAwg) => ImportVless,
@@ -641,6 +799,14 @@ impl Desktop {
     }
 
     pub(super) fn editor(&mut self, ctx: &egui::Context, live: Option<&Client>) {
+        let checking_awg = self.self_hosted && self.discovery.pending();
+        self.discovery.poll(ctx);
+        // Only trigger on completion. Never retry a failed registration every frame.
+        if checking_awg && self.discovery.single_running() && !self.setup_pending() {
+            if let Err(error) = self.save_profile() {
+                self.client.report(Err(error), None);
+            }
+        }
         // Use the current selection and profile store, including changes made while minimized.
         let awg_done = self.awg_setup.as_ref().is_some_and(|job| job.is_finished());
         let profile_done = self
@@ -704,17 +870,26 @@ impl Desktop {
             let saved = result.is_ok();
             self.client.report(
                 result,
-                Some(if lost_node {
-                    if ENGLISH.get() {
-                        "Previous node is gone. Check the selected server."
+                Some(
+                    if let Some(report) = self
+                        .discovery
+                        .summary
+                        .get()
+                        .filter(|_| self.welcome == Some(Welcome::Server))
+                    {
+                        report.as_str()
+                    } else if lost_node {
+                        if ENGLISH.get() {
+                            "Previous node is gone. Check the selected server."
+                        } else {
+                            "Прежний узел недоступен. Проверьте выбранный сервер."
+                        }
+                    } else if vless {
+                        "Подписка обновлена."
                     } else {
-                        "Прежний узел недоступен. Проверьте выбранный сервер."
-                    }
-                } else if vless {
-                    "Подписка обновлена."
-                } else {
-                    "Сервер настроен. Профиль сохранён."
-                }),
+                        "Сервер настроен. Профиль сохранён."
+                    },
+                ),
             );
             if saved {
                 if self.vless_host.take().is_none() && !vless {
@@ -737,7 +912,26 @@ impl Desktop {
         let result = modal.show(ctx, |ui| {
             ui.set_width(width - 44.0);
             if self.awg_setup.is_some() || self.profile_setup.is_some() {
-                if self.awg_setup.is_some() {
+                if self.welcome == Some(Welcome::Server) {
+                    status_light(
+                        ui,
+                        Signal::Pending,
+                        lang(
+                            "Настраиваем SSH и проверяем службы…",
+                            "Setting up SSH and checking services…",
+                        ),
+                    );
+                } else if self.discovery.existing() {
+                    status_light(
+                        ui,
+                        Signal::Pending,
+                        if self.self_hosted {
+                            lang("Регистрируем устройство…", "Registering device…")
+                        } else {
+                            lang("Получаем профиль…", "Importing profile…")
+                        },
+                    );
+                } else if self.awg_setup.is_some() {
                     install_progress(ui, &self.setup_progress, Install::Awg);
                 } else if self.vless_host.is_some() {
                     install_progress(ui, &self.setup_progress, Install::Vless);
@@ -758,11 +952,28 @@ impl Desktop {
             }
             let mut close = false;
             action_row(ui, |ui| {
+                if let Some(page) = self.welcome {
+                    if ui
+                        .add_enabled_ui(self.invitations.can_leave_import(), |ui| {
+                            form_action(ui, lang("Назад · Esc", "Back · Esc"), 128., false)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                    ui.strong(if page == Welcome::Server {
+                        tr("Свой сервер")
+                    } else {
+                        lang("Импорт профиля", "Import profile")
+                    });
+                    return;
+                }
                 let title = if self.method_setup {
                     if self.self_hosted {
-                        "Настроить AWG"
+                        "AmneziaWG"
                     } else {
-                        "Настроить VLESS"
+                        "VLESS"
                     }
                 } else if self.client.profiles.selected.is_some() {
                     "Редактирование профиля"
@@ -799,7 +1010,15 @@ impl Desktop {
                 });
             });
             let creating = self.client.profiles.selected.is_none();
-            let tabs = creating && !self.method_setup;
+            if self.welcome == Some(Welcome::Import)
+                && !self.invitations.is_import_open()
+                && !matches!(self.client.draft.mode, Mode::Awg | Mode::Vless)
+            {
+                ui.add_space(16.);
+                self.first_import(ui);
+                return close;
+            }
+            let tabs = creating && !self.method_setup && self.welcome.is_none();
             if tabs {
                 ui.add_space(if compact { 5. } else { 10. });
                 self.profile_sources(ui);
@@ -901,6 +1120,20 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn first_import_source() {
+        use super::{detect_import, ProfileSource::*};
+        for (text, expected) in [
+            ("ssh-tunnel-invite-1:demo", Invite),
+            ("https://example.org", ImportVless),
+            ("vless://test", ImportVless),
+            ("vpn://demo", ImportAwg),
+            ("# sample\n[Interface]\n", ImportAwg),
+        ] {
+            assert!(detect_import(text) == Some(expected));
+        }
+        assert!(detect_import("invalid").is_none());
+    }
     use super::*;
     #[test]
     fn host_tabs_keep_ssh_login_but_import_never_receives_password() {

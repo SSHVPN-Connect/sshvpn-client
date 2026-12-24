@@ -50,7 +50,7 @@ impl Action {
     }
 }
 
-fn script(action: Action, target: &str) -> String {
+pub(super) fn script(action: &str, target: &str) -> String {
     // Bundle only compile-time modules. Request data stays JSON, never shell arguments.
     let mut source = String::from("import sys, types, base64\n");
     for (name, code) in [
@@ -60,7 +60,7 @@ fn script(action: Action, target: &str) -> String {
     ] {
         source.push_str(&format!("m=sys.modules['{name}']=types.ModuleType('{name}')\nexec(base64.b64decode('{}'),m.__dict__)\n", STANDARD.encode(code)));
     }
-    let data = serde_json::json!({"action":action.command(),"target":target});
+    let data = serde_json::json!({"action":action,"target":target});
     source.push_str(
         &include_str!("../../server/services.py")
             .replace("REQUEST_B64", &STANDARD.encode(data.to_string())),
@@ -244,7 +244,7 @@ impl Services {
                     profile.authentication == Authentication::Password,
                     secret,
                     "python3 -I -B -",
-                    &script(action, &target),
+                    &script(action.command(), &target),
                     if action == Action::List { 45 } else { 480 },
                     false,
                 )?;
