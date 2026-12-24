@@ -218,7 +218,11 @@ fn tun_config(out: Value, routes: &[String], split: bool) -> Result<Value, Strin
 }
 
 fn announcement(lines: &str, prefix: &str) -> Option<String> {
-    for key in ["announce", "sub-info-text"] {
+    metadata(lines, prefix, &["announce", "sub-info-text"])
+}
+
+fn metadata(lines: &str, prefix: &str, keys: &[&str]) -> Option<String> {
+    for key in keys {
         let Some(value) = lines.lines().find_map(|line| {
             let (name, value) = line.trim().strip_prefix(prefix)?.split_once(':')?;
             name.trim()
@@ -261,7 +265,13 @@ fn announcement(lines: &str, prefix: &str) -> Option<String> {
 }
 
 // curl --include may emit proxy and redirect headers before the final response.
-fn feed(data: &[u8]) -> Result<(&[u8], Option<String>), String> {
+struct Feed<'a> {
+    body: &'a [u8],
+    notice: Option<String>,
+    title: Option<String>,
+}
+
+fn feed(data: &[u8]) -> Result<Feed<'_>, String> {
     let mut body = data;
     let mut headers = &[][..];
     while body.starts_with(b"HTTP/") {
@@ -278,7 +288,10 @@ fn feed(data: &[u8]) -> Result<(&[u8], Option<String>), String> {
     if body.len() > crate::http::MAX_BYTES {
         return Err(FETCH.into());
     }
-    Ok((body, announcement(&String::from_utf8_lossy(headers), "")))
+    let headers = String::from_utf8_lossy(headers);
+    let title = metadata(&headers, "", &["profile-title"])
+        .filter(|s| !s.contains("://") && !s.contains('\n') && s.chars().count() <= 96);
+    Ok(Feed { body, notice: announcement(&headers, ""), title })
 }
 
 #[cfg(test)]
@@ -356,15 +369,24 @@ fn download_as(source: &str, agent: &str) -> Result<Vec<u8>, String> {
 }
 
 pub fn prepare(p: SavedProfile, input: &str) -> Result<SavedProfile, String> {
-    prepare_with(p, input, |url| {
-        download_as(url, concat!("SSH-Tunnel/", env!("CARGO_PKG_VERSION")))
-    })
+    let agent = if cfg!(windows) {
+        concat!("Happ/3.0 (Windows; SSH-Tunnel/", env!("CARGO_PKG_VERSION"), ")")
+    } else {
+        concat!("Happ/3.0 (macOS; SSH-Tunnel/", env!("CARGO_PKG_VERSION"), ")")
+    };
+    prepare_using(
+        p,
+        input,
+        |url| download_as(url, concat!("SSH-Tunnel/", env!("CARGO_PKG_VERSION"))),
+        |url| download_as(url, agent),
+    )
 }
 
-fn prepare_with(
+fn prepare_using(
     mut p: SavedProfile,
     input: &str,
     fetch: impl FnOnce(&str) -> Result<Vec<u8>, String>,
+    compatible: impl FnOnce(&str) -> Result<Vec<u8>, String>,
 ) -> Result<SavedProfile, String> {
     p.name = p.name.trim().to_owned();
     let text = input.trim();
@@ -376,41 +398,33 @@ fn prepare_with(
     }
     let (node, secret) = if text.starts_with("https://") {
         let response = fetch(text)?;
-        let (body, mut notice) = feed(&response)?;
-        let entries = unpack_feed(body, &mut notice)?;
-        let entries = if entries.iter().any(|(_, link)| link.starts_with('{'))
-            && entries.iter().any(|(_, link)| link.starts_with("vless://"))
-        {
-            // Mixed feeds may put their balancers only in the Happ-compatible representation.
-            let extra = download_as(
-                text,
-                if cfg!(windows) {
-                    concat!(
-                        "Happ/3.0 (Windows; SSH-Tunnel/",
-                        env!("CARGO_PKG_VERSION"),
-                        ")"
-                    )
-                } else {
-                    concat!(
-                        "Happ/3.0 (macOS; SSH-Tunnel/",
-                        env!("CARGO_PKG_VERSION"),
-                        ")"
-                    )
-                },
-            )
-            .ok()
-            .and_then(|data| {
-                let (body, extra_notice) = feed(&data).ok()?;
-                if notice.is_none() {
-                    notice = extra_notice;
-                }
-                Some(xray::json_entries(body))
-            })
-            .unwrap_or_default();
-            xray::merge(entries, extra)
-        } else {
-            entries
+        let Feed { body, mut notice, mut title } = feed(&response)?;
+        let mut entries = match unpack_feed(body, &mut notice) {
+            Ok(entries) => entries,
+            Err(error) if error == EMPTY => Vec::new(),
+            Err(error) => return Err(error),
         };
+        // Some providers serve HTML to unknown clients, or advertise their
+        // automatic groups only in the Happ representation of a mixed feed.
+        let mixed = entries.iter().any(|(_, link)| link.starts_with('{'))
+            && entries.iter().any(|(_, link)| link.starts_with("vless://"));
+        if entries.is_empty() || mixed {
+            let extra = compatible(text).and_then(|data| {
+                let mut other = feed(&data)?;
+                let nodes = unpack_feed(other.body, &mut other.notice)?;
+                notice = notice.take().or(other.notice);
+                title = title.take().or(other.title);
+                Ok(nodes)
+            });
+            if entries.is_empty() {
+                entries = extra?;
+            } else if let Ok(extra) = extra {
+                // A plain list returned twice can rotate endpoints. Keep the
+                // original list unless the alternate response supplies JSON.
+                let json = extra.into_iter().filter(|(_, s)| s.starts_with('{')).collect();
+                entries = xray::merge(entries, json);
+            }
+        }
         if entries.len() > 1024 {
             return Err("В подписке больше 1024 узлов.".into());
         }
@@ -442,11 +456,8 @@ fn prepare_with(
             .unwrap_or(0);
         let source = credentials::encrypt(text).map_err(|_| FETCH)?;
         if p.name.trim().is_empty() {
-            p.name = Url::parse(text)
-                .map_err(|_| FETCH)?
-                .host_str()
-                .unwrap_or("VLESS")
-                .into()
+            let url = Url::parse(text).map_err(|_| FETCH)?;
+            p.name = title.unwrap_or_else(|| url.host_str().unwrap_or("VLESS").into());
         }
         let node = nodes[index].clone();
         p.subscription = Some(Subscription {

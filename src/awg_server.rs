@@ -419,6 +419,7 @@ struct Reply {
     config: Option<String>,
     key: String,
     revision: String,
+    suggested_name: Option<String>,
 }
 
 fn request(owner: &SavedProfile, args: serde_json::Value) -> Result<Reply, String> {
@@ -504,21 +505,76 @@ pub(super) struct Setup {
     reply: Reply,
 }
 
+pub(super) struct ExistingServer {
+    owner: SavedProfile,
+    reply: Reply,
+    device: String,
+}
+
+pub(super) enum SetupResult {
+    Ready(Setup),
+    Existing(ExistingServer),
+}
+
+impl ExistingServer {
+    pub(super) fn show(&self, ui: &mut Ui) -> Option<bool> {
+        ui.spacing_mut().item_spacing.y = 10.;
+        dialog_title(ui, lang("Профиль AWG уже есть", "AWG profile found"), "AWG");
+        ui.strong(format!("{} · {}", self.owner.connection.server, self.reply.container));
+        egui::ScrollArea::vertical().max_height(144.).show(ui, |ui| {
+            for peer in &self.reply.peers {
+                user_table_row(ui, false, |ui| {
+                    ui.strong(&peer.name);
+                    ui.colored_label(muted(), &peer.ip);
+                });
+            }
+        });
+        divider(ui);
+        ui.label(if ENGLISH.get() {
+            format!("Add “{}” with a separate key and IP? Existing devices will keep working. The local profile will be called “{}”.", self.device, self.owner.name)
+        } else {
+            format!("Добавить «{}» с отдельным ключом и IP? Остальные устройства продолжат работать. Локальное имя профиля — «{}».", self.device, self.owner.name)
+        });
+        right_actions(ui, |ui| {
+            if form_action(ui, lang("Добавить устройство", "Add device"), 196., true).clicked() {
+                Some(true)
+            } else if form_action(ui, "Назад", 90., false).clicked() {
+                Some(false)
+            } else {
+                None
+            }
+        }).inner
+    }
+
+    pub(super) fn add(self) -> Result<SetupResult, String> {
+        let reply = request(&self.owner, json!({
+            "action": "create", "name": self.device, "container": self.reply.container
+        }))?;
+        finish_setup(self.owner, self.device, reply)
+    }
+}
+
 pub(super) fn setup(
     owner: SavedProfile,
     progress: crate::invites::SetupProgress,
-) -> Result<Setup, String> {
-    let reply = tracked_request(
+) -> Result<SetupResult, String> {
+    let device = if cfg!(target_os = "macos") { "Mac" } else { "Windows" };
+    let mut reply = tracked_request(
         &owner,
-        json!({"action":"setup","name":owner.name}),
+        json!({"action":"setup","name":owner.name,"device":device}),
         Some(progress),
     )?;
-    let (reply, profile) = register(&owner, owner.name.clone(), reply)?;
-    Ok(Setup {
-        owner,
-        profile,
-        reply,
-    })
+    if let Some(device) = reply.suggested_name.take() {
+        return Ok(SetupResult::Existing(ExistingServer { owner, reply, device }));
+    }
+    let name = owner.name.clone();
+    finish_setup(owner, name, reply)
+}
+
+fn finish_setup(owner: SavedProfile, device: String, prepared: Reply) -> Result<SetupResult, String> {
+    let (reply, mut profile) = register(&owner, device, prepared)?;
+    profile.name.clone_from(&owner.name);
+    Ok(SetupResult::Ready(Setup { owner, profile, reply }))
 }
 
 pub(super) fn save_pair(client: &mut Client, setup: Setup) -> Result<Manager, String> {
@@ -1186,4 +1242,43 @@ impl Manager {
             ui.ctx().request_repaint();
         }
     }
+}
+
+#[test]
+fn existing_device_prompts_before_registration() {
+    for english in [false, true] {
+        let ctx = egui::Context::default();
+        let mut desktop = super::tests::layout_fixture(&ctx);
+        ENGLISH.set(english);
+        let mut reply: Reply = serde_json::from_value(json!({
+            "container": "amnezia-awg2",
+            "suggested_name": "Office · Mac",
+            "peers": [{"id":"windows", "name":"Office", "ip":"10.0.0.2/32"}]
+        })).unwrap();
+        let mut owner = desktop.client.draft.clone();
+        owner.name = "Office".into();
+        desktop.existing_awg = Some(ExistingServer {
+            owner,
+            device: reply.suggested_name.take().unwrap(),
+            reply,
+        });
+        desktop.client.editing = true;
+        let mut labels = String::new();
+        for i in 0..5 {
+            let frame = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 540.))),
+                time: Some(i as f64 * 0.1),
+                ..Default::default()
+            }, |ctx| desktop.editor(ctx, None));
+            for shape in frame.shapes {
+                if let egui::Shape::Text(t) = shape.shape {
+                    labels.push_str(&t.galley.job.text);
+                }
+            }
+        }
+        assert!(labels.contains("10.0.0.2/32") && labels.contains("Office · Mac"), "{labels}");
+        assert!(labels.contains(if english { "Add device" } else { "Добавить устройство" }));
+        assert!(desktop.awg_setup.is_none() && desktop.existing_awg.is_some());
+    }
+    ENGLISH.set(false);
 }

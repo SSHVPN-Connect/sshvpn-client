@@ -6,6 +6,7 @@ enum ProfileSource {
     HostVless,
     ImportAwg,
     ImportVless,
+    Subscription,
     Invite,
 }
 impl Desktop {
@@ -231,7 +232,34 @@ impl Desktop {
         Ok(p)
     }
 
+    fn subscription_fields(&mut self, ui: &mut Ui) {
+        let label = ui.label(RichText::new(tr("Ссылка на подписку")).size(13.).color(muted()));
+        ui.horizontal(|ui| {
+            let width = ui.available_width() - 112. - ui.spacing().item_spacing.x;
+            let response = ui.allocate_ui(vec2(width, 40.), |ui| {
+                text_input(ui, egui::TextEdit::singleline(&mut self.client.password)
+                    .password(true)
+                    .hint_text("https://…")
+                    .min_size(vec2(0., 20.))
+                    .font(FontId::proportional(14.)))
+                    .labelled_by(label.id)
+            }).inner;
+            if form_action(ui, "Вставить", 112., false).clicked() {
+                response.request_focus();
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            }
+        });
+        ui.add_space(10.);
+        field(ui, "Имя профиля", &mut self.client.draft.name, "Из подписки", false);
+        ui.add_space(8.);
+        ui.label(RichText::new(tr("Загрузим узлы VLESS. Выберите сервер после добавления.")).size(12.).color(muted()));
+    }
+
     pub(super) fn profile_fields(&mut self, ui: &mut Ui) {
+        if self.subscription_import {
+            self.subscription_fields(ui);
+            return;
+        }
         if self.vless_host.is_some() {
             ui.colored_label(
                 muted(),
@@ -384,7 +412,9 @@ impl Desktop {
             ui.add_space(6.);
         }
         right_actions(ui, |ui| {
-            let (label, width) = if self.vless_host.is_some() {
+            let (label, width) = if self.subscription_import {
+                ("Добавить подписку", 182.)
+            } else if self.vless_host.is_some() {
                 ("Настроить VLESS", 170.)
             } else if self.self_hosted {
                 ("Настроить AWG", 160.)
@@ -424,6 +454,9 @@ impl Desktop {
         if self.client.draft.mode == Mode::Vless {
             let profile = self.client.draft.clone();
             let input = self.client.password.clone();
+            if self.subscription_import && !input.trim().starts_with("https://") {
+                return Err(tr("Вставьте HTTPS-ссылку на подписку.").into());
+            }
             if input.trim().starts_with("https://") {
                 self.profile_setup = Some(thread::spawn(move || {
                     crate::vless::prepare(profile, &input)
@@ -526,6 +559,7 @@ impl Desktop {
                 self.client.draft.authentication,
             )
         });
+        self.subscription_import = source == ProfileSource::Subscription;
         self.self_hosted = source == ProfileSource::HostAwg;
         self.vless_host = (source == ProfileSource::HostVless).then(Default::default);
         if !keep_login || source == ProfileSource::Ssh {
@@ -539,7 +573,7 @@ impl Desktop {
             name,
             mode: match source {
                 ProfileSource::ImportAwg => Mode::Awg,
-                ProfileSource::ImportVless => Mode::Vless,
+                ProfileSource::ImportVless | ProfileSource::Subscription => Mode::Vless,
                 _ => Mode::SystemVpn,
             },
             ..Default::default()
@@ -563,7 +597,9 @@ impl Desktop {
 
     fn profile_sources(&mut self, ui: &mut Ui) {
         use ProfileSource::*;
-        let mut current = if self.invitations.is_import_open() {
+        let mut current = if self.subscription_import {
+            Subscription
+        } else if self.invitations.is_import_open() {
             Invite
         } else if self.self_hosted {
             HostAwg
@@ -578,20 +614,22 @@ impl Desktop {
         };
         let group = match current {
             ImportAwg | ImportVless => ImportAwg,
-            Invite => Invite,
+            Invite | Subscription => current,
             _ => Ssh,
         };
         let choice = surface(rail(), 10, 4)
             .show(ui, |ui| {
                 ui.add_enabled_ui(self.invitations.can_leave_import(), |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.;
                     selection_group(
                         ui,
                         "profile-source",
                         group,
                         &[
-                            (Ssh, "Свой сервер", 126.),
-                            (ImportAwg, "Импорт конфигурации", 176.),
-                            (Invite, "По приглашению", 144.),
+                            (Ssh, "Свой сервер", 104.),
+                            (Subscription, "Подписка", 90.),
+                            (ImportAwg, "Импорт конфигурации", 150.),
+                            (Invite, "По приглашению", 116.),
                         ],
                     )
                 })
@@ -608,7 +646,7 @@ impl Desktop {
             self.set_source(current);
         }
         let options: &[_] = match choice.unwrap_or(group) {
-            Invite => return,
+            Invite | Subscription => return,
             ImportAwg => &[(ImportAwg, "AWG", 86.), (ImportVless, "VLESS", 94.)],
             _ => &[
                 (Ssh, "SSH", 80.),
@@ -660,20 +698,33 @@ impl Desktop {
                 .take()
                 .unwrap()
                 .join()
-                .unwrap_or_else(|_| Err("AWG: SSH interrupted".into()))
-                .and_then(|setup| awg_server::save_pair(&mut self.client, setup))
-                .map(|manager| self.awg_server = manager);
-            let saved = result.is_ok();
-            self.client.report(result, Some("Профиль сохранён."));
-            if saved {
-                self.self_hosted = false;
-                self.profile_tab = ProfileTab::Connection;
-
-                return;
+                .unwrap_or_else(|_| Err("AWG: SSH interrupted".into()));
+            let saved = match result {
+                Ok(awg_server::SetupResult::Existing(server)) => {
+                    self.existing_awg = Some(server);
+                    None
+                }
+                Ok(awg_server::SetupResult::Ready(setup)) => {
+                    Some(awg_server::save_pair(&mut self.client, setup))
+                }
+                Err(error) => Some(Err(error)),
+            };
+            if let Some(result) = saved {
+                match result {
+                    Ok(manager) => {
+                        self.awg_server = manager;
+                        self.client.report(Ok(()), Some("Профиль сохранён."));
+                        self.self_hosted = false;
+                        self.profile_tab = ProfileTab::Connection;
+                        return;
+                    }
+                    Err(error) => self.client.report(Err(error), None),
+                }
             }
         }
         if profile_done {
             let vless = self.client.draft.mode == Mode::Vless;
+            let adding_subscription = self.subscription_import;
             let mut lost_node = false;
             let result = self
                 .profile_setup
@@ -710,6 +761,8 @@ impl Desktop {
                     } else {
                         "Прежний узел недоступен. Проверьте выбранный сервер."
                     }
+                } else if adding_subscription {
+                    "Подписка добавлена."
                 } else if vless {
                     "Подписка обновлена."
                 } else {
@@ -717,6 +770,7 @@ impl Desktop {
                 }),
             );
             if saved {
+                self.subscription_import = false;
                 if self.vless_host.take().is_none() && !vless {
                     self.access.refresh();
                 }
@@ -753,6 +807,15 @@ impl Desktop {
                             self.setup_minimized = true;
                         }
                     });
+                }
+                return false;
+            }
+            if let Some(server) = &self.existing_awg {
+                if let Some(add) = server.show(ui) {
+                    let server = self.existing_awg.take().unwrap();
+                    if add {
+                        self.awg_setup = Some(thread::spawn(move || server.add()));
+                    }
                 }
                 return false;
             }
@@ -806,7 +869,7 @@ impl Desktop {
             }
             let importing = self.invitations.is_import_open();
             let limit = (ctx.screen_rect().height()
-                - if tabs && !importing {
+                - if tabs && !importing && !self.subscription_import {
                     if compact {
                         256.
                     } else {
@@ -819,7 +882,9 @@ impl Desktop {
                 })
             .max(110.)
                 - if self.installing_ssh() { 30. } else { 0. };
-            let desired = if importing {
+            let desired = if self.subscription_import {
+                196.
+            } else if importing {
                 216.
             } else if self.vless_host.is_some() {
                 480.
@@ -890,6 +955,8 @@ impl Desktop {
             && (result.inner || result.should_close())
             && self.invitations.can_leave_import()
         {
+            self.subscription_import = false;
+            self.existing_awg = None;
             self.invitations.close_import();
             self.self_hosted = false;
             self.vless_host = None;
@@ -926,4 +993,57 @@ mod tests {
         assert!(d.client.draft.connection.server.is_empty());
         assert!(!d.installing_ssh());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn subscription_tab_pastes_only_into_the_hidden_url_field() {
+    for english in [false, true] {
+        let ctx = egui::Context::default();
+        let mut d = super::tests::layout_fixture(&ctx);
+        d.client = d.client.new_profile_editor();
+        d.client.password = "ssh-password".into();
+        d.animate_connection = false;
+        Desktop::apply_appearance(&ctx, &Appearance {
+            english, light: english, ..Default::default()
+        });
+        let draw = |d: &mut Desktop, events| {
+            ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+                events, ..Default::default()
+            }, |ctx| d.editor(ctx, None))
+        };
+        let click = |d: &mut Desktop, label: &str| {
+            for _ in 0..4 { draw(d, vec![]); }
+            let frame = draw(d, vec![]);
+            let pos = frame.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text == tr(label) => {
+                    let center = t.pos + t.galley.size() * 0.5;
+                    assert!(s.clip_rect.contains(center));
+                    Some(center)
+                }
+                _ => None,
+            }).unwrap_or_else(|| panic!("missing {label}"));
+            draw(d, vec![egui::Event::PointerMoved(pos)]);
+            let press = |pressed| egui::Event::PointerButton {
+                pos, pressed, button: egui::PointerButton::Primary, modifiers: Default::default(),
+            };
+            draw(d, vec![press(true)]);
+            draw(d, vec![press(false)])
+        };
+        click(&mut d, "Подписка");
+        assert!(d.subscription_import && d.client.password.is_empty());
+        assert!(d.save_profile().is_err() && d.profile_setup.is_none());
+        let frame = click(&mut d, "Вставить");
+        assert!(frame.viewport_output.values().any(|v| v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::RequestPaste))));
+        let url = "https://example.org/sub/test-token";
+        let frame = draw(&mut d, vec![egui::Event::Paste(url.into())]);
+        assert_eq!(d.client.password, url);
+        assert!(d.client.draft.name.is_empty());
+        assert!(!frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text.contains("test-token"))));
+        click(&mut d, "Свой сервер");
+        assert!(!d.subscription_import && d.client.password.is_empty());
+    }
+    ENGLISH.set(false);
+    LIGHT.set(false);
 }

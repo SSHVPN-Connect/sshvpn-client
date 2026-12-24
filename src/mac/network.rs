@@ -18,7 +18,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, OnceLock,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -92,7 +92,7 @@ pub mod vpn {
                     .join()
                     .map_err(|_| "SSH")?
                     .map_err(|e| ssh_error(&mut diag, e.to_string()))?;
-                let link = authorize(
+                let (link, interface) = authorize(
                     json!({"mode":"ssh","endpoint":ip,"address":address,"routes":routes}),
                     &stop,
                 )?;
@@ -101,7 +101,7 @@ pub mod vpn {
                 let mut downstream = link.try_clone().map_err(err)?;
                 let tx = thread::spawn(move || io::copy(&mut stdout, &mut upstream));
                 let rx = thread::spawn(move || io::copy(&mut downstream, &mut to_ssh));
-                ready.store(true, Ordering::Release);
+                let _ = ready.set(interface);
                 while !stop.load(Ordering::Acquire) && !tx.is_finished() && !rx.is_finished() {
                     thread::sleep(Duration::from_millis(50))
                 }
@@ -206,7 +206,10 @@ impl Drop for Managed {
         let _ = self.0.wait();
     }
 }
-fn authorize(request: serde_json::Value, stop: &AtomicBool) -> Result<UnixStream, String> {
+fn authorize(
+    request: serde_json::Value,
+    stop: &AtomicBool,
+) -> Result<(UnixStream, Option<u32>), String> {
     const SOCKET: &str = "/private/var/run/com.sshvpn-connect.network.sock";
     const SERVICE:&str="Сетевая служба SSH Tunnel недоступна. Установите приложение из PKG и разрешите фоновую службу в настройках macOS.";
     if stop.load(Ordering::Acquire) {
@@ -269,11 +272,54 @@ fn authorize(request: serde_json::Value, stop: &AtomicBool) -> Result<UnixStream
             Err(e) => return Err(err(e)),
         }
     }
-    if response != b"ready" {
-        return Err(String::from_utf8_lossy(&response).into_owned());
-    }
+    let interface = ready_interface(&response)?;
     stream.set_read_timeout(None).map_err(err)?;
-    Ok(stream)
+    Ok((stream, interface))
+}
+
+// The helper knows the exact utun even for split routing and concurrent VPNs.
+fn ready_interface(response: &[u8]) -> Result<Option<u32>, String> {
+    if response == b"ready" {
+        return Ok(None); // Older helper, no counters.
+    }
+    let Some(name) = response.strip_prefix(b"ready ") else {
+        return Err(String::from_utf8_lossy(response).into_owned());
+    };
+    if name.len() >= libc::IFNAMSIZ
+        || !name.strip_prefix(b"utun").is_some_and(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit))
+    {
+        return Err("Invalid tunnel interface".into());
+    }
+    let name = std::ffi::CString::new(name).map_err(err)?;
+    // SAFETY: name is a live NUL-terminated interface name.
+    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    Ok((index != 0).then_some(index))
+}
+
+fn interface_bytes(index: u32) -> Option<[u64; 2]> {
+    let mut mib = [
+        libc::CTL_NET, libc::PF_LINK, libc::NETLINK_GENERIC,
+        libc::IFMIB_IFDATA, index.try_into().ok()?, libc::IFDATA_GENERAL,
+    ];
+    let mut data = std::mem::MaybeUninit::<libc::ifmibdata>::zeroed();
+    let mut len = std::mem::size_of::<libc::ifmibdata>();
+    // SAFETY: sysctl receives a writable buffer of the advertised size and
+    // no new value. Only read the structure after a complete response.
+    let status = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(), mib.len() as _, data.as_mut_ptr().cast(),
+            &mut len, std::ptr::null_mut(), 0,
+        )
+    };
+    if status != 0 || len != std::mem::size_of::<libc::ifmibdata>() {
+        return None;
+    }
+    // SAFETY: IFDATA_GENERAL returned a complete ifmibdata.
+    let data = unsafe { data.assume_init() };
+    if !data.ifmd_name.map(|c| c as u8).starts_with(b"utun") {
+        return None;
+    }
+    Some([data.ifmd_data.ifi_ibytes, data.ifmd_data.ifi_obytes])
 }
 // Keep both halves open until the helper has restored routes and ZapretMac.
 // The acknowledgement is a line. EOF is reserved for an unexpected exit.
@@ -296,19 +342,19 @@ fn disconnect(stream: &mut UnixStream) -> Result<(), String> {
     }
 }
 
+type Ready = Arc<OnceLock<Option<u32>>>;
+
 pub struct Session {
     worker: Option<JoinHandle<Result<(), String>>>,
     stop: Arc<AtomicBool>,
-    ready: Arc<AtomicBool>,
+    ready: Ready,
 }
 impl Session {
     fn open(
-        job: impl FnOnce(Arc<AtomicBool>, Arc<AtomicBool>) -> Result<(), String> + Send + 'static,
+        job: impl FnOnce(Arc<AtomicBool>, Ready) -> Result<(), String> + Send + 'static,
     ) -> Self {
-        let (stop, ready) = (
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-        );
+        let stop = Arc::new(AtomicBool::new(false));
+        let ready = Arc::new(OnceLock::new());
         let (s, r) = (stop.clone(), ready.clone());
         Self {
             worker: Some(thread::spawn(move || job(s, r))),
@@ -337,7 +383,7 @@ impl Session {
             } else {
                 json!({"mode":"awg","config":config,"routes":routes,"split":routing.split})
             };
-            let mut stream = authorize(request, &stop)?;
+            let (mut stream, interface) = authorize(request, &stop)?;
             let mut bridge = match prepared.map(|b| b.connect(&stop)).transpose() {
                 Ok(b) => b,
                 Err(error) => {
@@ -349,7 +395,7 @@ impl Session {
                     };
                 }
             };
-            ready.store(true, Ordering::Release);
+            let _ = ready.set(interface);
             while !stop.load(Ordering::Acquire) {
                 if bridge.as_mut().is_some_and(|b| b.stopped()) {
                     disconnect(&mut stream)?;
@@ -383,7 +429,10 @@ impl Session {
         Ok(())
     }
     pub fn is_ready(&self) -> bool {
-        self.ready.load(Ordering::Acquire)
+        self.ready.get().is_some()
+    }
+    pub(crate) fn traffic_bytes(&self) -> Option<[u64; 2]> {
+        interface_bytes((*self.ready.get()?)?)
     }
     pub fn stop(&mut self) -> io::Result<()> {
         self.stop.store(true, Ordering::Release);
@@ -410,6 +459,22 @@ impl Drop for Session {
 #[cfg(test)]
 mod disconnect_tests {
     use super::*;
+
+    #[test]
+    fn only_meter_the_reported_tunnel() {
+        assert_eq!(ready_interface(b"ready").unwrap(), None);
+        for bad in ["ready en0", "ready utun", "ready utun0 extra", "failed"] {
+            assert!(ready_interface(bad.as_bytes()).is_err());
+        }
+        if let Ok(name) = std::env::var("SSH_TUNNEL_TEST_UTUN") {
+            let index = ready_interface(format!("ready {name}").as_bytes()).unwrap().unwrap();
+            let first = interface_bytes(index).unwrap();
+            thread::sleep(Duration::from_secs(1));
+            let second = interface_bytes(index).unwrap();
+            eprintln!("{name}: {first:?} -> {second:?}");
+            assert!(second[0] >= first[0] && second[1] >= first[1]);
+        }
+    }
 
     fn exchange(reply: &'static [u8]) -> Result<(), String> {
         let (mut client, mut helper) = UnixStream::pair().unwrap();

@@ -20,6 +20,8 @@ fn click(ctx: &egui::Context, d: &mut Desktop, pos: egui::Pos2) {
 
 #[test]
 fn subscription_menu_and_scoped_ping_at_minimum_width() {
+    assert_eq!(location_flag("⚡ 🇦🇹 ♾ Австрия"), Some("🇦🇹"));
+    assert_eq!(location_flag("⚡ Автовыбор"), None);
     for light in [false, true] {
         let ctx = egui::Context::default();
         let mut d = super::super::tests::layout_fixture(&ctx);
@@ -68,8 +70,16 @@ fn subscription_menu_and_scoped_ping_at_minimum_width() {
             for shape in frame.shapes {
                 if let egui::Shape::Text(t) = shape.shape {
                     let text = &t.galley.job.text;
-                    if text.starts_with("12,5 ") || text.starts_with("12.5 ") || text.starts_with("320 ") {
-                        assert!((t.pos.y + t.galley.size().y / 2. - 31.).abs() < 2.);
+                    if text.starts_with("12,5 ")
+                        || text.starts_with("12.5 ")
+                        || text.starts_with("320 ")
+                    {
+                        assert!(
+                            (t.pos.y + t.galley.size().y / 2.
+                                - (height * 0.5 - (height * 0.13).clamp(73., 88.) - 76.))
+                                .abs()
+                                < 2.
+                        );
                         rates += 1;
                     }
                 }
@@ -77,7 +87,6 @@ fn subscription_menu_and_scoped_ping_at_minimum_width() {
             assert_eq!(rates, 2);
         }
         d.home.demo = None;
-        click(&ctx, &mut d, pos2(550., 251.));
         let draw = |d: &mut Desktop| {
             ctx.run(
                 egui::RawInput {
@@ -89,51 +98,79 @@ fn subscription_menu_and_scoped_ping_at_minimum_width() {
         };
         draw(&mut d);
         let frame = draw(&mut d);
-        let target = frame
+        assert!(!frame
             .shapes
             .iter()
-            .find_map(|s| match &s.shape {
-                egui::Shape::Text(t)
-                    if t.pos.y < 400. && t.galley.job.text == "node-1.example.org:443" =>
-                {
-                    let center = t.pos + t.galley.size() * 0.5;
-                    assert!(s.clip_rect.contains(center));
-                    Some(center)
-                }
-                _ => None,
-            })
-            .expect("second node in open popup");
-        assert!(ctx.memory(|m| m.any_popup_open()));
-        click(&ctx, &mut d, target);
-        assert_eq!(d.client.draft.subscription.as_ref().unwrap().selected, 1);
-        assert_eq!(d.client.draft.connection.server, "node-1.example.org:443");
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t)
+            if matches!(t.galley.job.text.as_str(), "Узел подписки" | "Все узлы" | "Пинг всех" | "Поиск по узлам"))));
+        click(&ctx, &mut d, pos2(658., 32.));
+        assert!(!d.home.visible);
+        draw(&mut d);
+        let find = |d: &mut Desktop, label: &str| {
+            draw(d)
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.job.text == label => {
+                        let center = t.pos + t.galley.size() * 0.5;
+                        s.clip_rect.contains(center).then_some(center)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing visible label {label}"))
+        };
+        let open = find(&mut d, "Все узлы");
+        click(&ctx, &mut d, open);
+        assert_eq!(d.home.expanded_nodes, Some(0));
+        draw(&mut d);
+        find(&mut d, "node-9.example.org:443");
+        click(&ctx, &mut d, pos2(90., 94.));
+        let type_query = |d: &mut Desktop, value: &str| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+                    events: vec![egui::Event::Text(value.into())],
+                    ..Default::default()
+                },
+                |ctx| d.paint(ctx),
+            );
+        };
+        type_query(&mut d, "NODE-27.");
+        assert_eq!(d.home.node_query, "NODE-27.");
+        let chosen = find(&mut d, "node-27.example.org:443");
+        click(&ctx, &mut d, chosen);
+        assert_eq!(d.client.draft.subscription.as_ref().unwrap().selected, 27);
         assert!(d.client.tunnel.is_none());
+        assert_eq!(d.client.draft.connection.server, "node-27.example.org:443");
         assert_eq!(
             crate::Profiles::load(dir.path()).unwrap().entries[0]
                 .subscription
                 .as_ref()
                 .unwrap()
                 .selected,
-            1
+            27
         );
-        let frame = draw(&mut d);
-        for expected in [
-            "Account 123",
-            "Unlimited",
-            "30 GB",
-            "Help",
-            "node-1.example.org:443",
-        ] {
-            assert!(
-                frame
-                    .shapes
-                    .iter()
-                    .any(|s| matches!(&s.shape,egui::Shape::Text(t)
-                if t.galley.job.text==expected && s.clip_rect.contains(t.pos+t.galley.size()*0.5))),
-                "missing {expected}"
-            );
+        d.home.node_query = "unknown".into();
+        find(&mut d, "Узлы не найдены");
+        click(&ctx, &mut d, pos2(310., 94.));
+        assert!(d.home.node_query.is_empty());
+        let id = crate::vless::probe_id(&d.client.draft);
+        for (n, https_ms) in [(7, 290), (22, 75)] {
+            d.latency
+                .values
+                .insert((id, n), Some(crate::vless::Measurement { https_ms }));
         }
-        click(&ctx, &mut d, pos2(600., 374.));
+        click(&ctx, &mut d, pos2(620., 133.));
+        assert_eq!(d.home.ping_sort, 1);
+        assert!(
+            find(&mut d, "node-22.example.org:443").y < find(&mut d, "node-7.example.org:443").y
+        );
+        let back = find(&mut d, "Назад");
+        click(&ctx, &mut d, back);
+        assert_eq!(d.home.expanded_nodes, None);
+        draw(&mut d);
+        let ping = find(&mut d, "Пинг всех");
+        click(&ctx, &mut d, ping);
         assert_eq!(d.latency.total, 32);
     }
 }

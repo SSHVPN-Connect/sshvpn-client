@@ -49,22 +49,51 @@ static NSImage *mark(BOOL connected) {
 static NSColor *rgb(unsigned color) {
     return [NSColor colorWithSRGBRed:(color>>16)/255.0 green:((color>>8)&255)/255.0 blue:(color&255)/255.0 alpha:1];
 }
-@interface SSHMenuBackground : SSHList
-@end
-@implementation SSHMenuBackground
-- (void)drawRect:(NSRect)dirty {
-    NSBezierPath *path=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,.5,.5) xRadius:19 yRadius:19];
-    [[[NSGradient alloc] initWithStartingColor:rgb(0x36383f) endingColor:rgb(0x243542)] drawInBezierPath:path angle:75];
-    [[NSColor colorWithWhite:1 alpha:.22] setStroke];
-    [path stroke];
+static NSTextField *caption(NSView *parent, NSString *text, NSRect frame, CGFloat size, NSFontWeight weight, NSColor *color) {
+    NSTextField *label=[NSTextField labelWithString:text];
+    label.frame=frame;
+    label.font=[NSFont systemFontOfSize:size weight:weight];
+    label.textColor=color;
+    label.lineBreakMode=NSLineBreakByTruncatingTail;
+    [parent addSubview:label];
+    return label;
 }
-@end
+
+static void symbol(NSView *parent, NSString *name, NSRect frame, NSColor *color) {
+    NSImageView *icon=[NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:name accessibilityDescription:nil]];
+    icon.frame=frame;
+    icon.contentTintColor=color;
+    [parent addSubview:icon];
+}
+
+static void panelFill(NSView *view, NSColor *color, CGFloat radius) {
+    view.wantsLayer=YES;
+    view.layer.cornerRadius=radius;
+    view.layer.backgroundColor=color.CGColor;
+}
 
 @interface SSHMenuButton : NSButton
+@property(strong) NSTrackingArea *tracking;
+@property(strong) NSColor *rest, *hover;
 @end
 @implementation SSHMenuButton
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (NSView *)hitTest:(NSPoint)point {return [super hitTest:point] ? self : nil;}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_tracking) [self removeTrackingArea:_tracking];
+    if (!_hover) return;
+    _tracking=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|NSTrackingActiveAlways|NSTrackingInVisibleRect owner:self userInfo:nil];
+    [self addTrackingArea:_tracking];
+}
+- (void)mouseEntered:(NSEvent *)event { if(self.enabled) self.layer.backgroundColor=_hover.CGColor; }
+- (void)mouseExited:(NSEvent *)event { self.layer.backgroundColor=_rest.CGColor; }
+- (void)style:(NSColor *)rest hover:(NSColor *)hover {
+    _rest=rest; _hover=hover;
+    self.title=@""; self.bordered=NO;
+    panelFill(self,rest,9);
+    [self updateTrackingAreas];
+}
 @end
 
 @interface SSHPower : SSHMenuButton
@@ -92,6 +121,8 @@ static NSColor *rgb(unsigned color) {
 @property(weak) NSScrollView *scroll;
 @property(weak) NSTextField *noResults;
 @property CGFloat fullHeight;
+@property(weak) NSTextField *download, *upload, *duration;
+@property uint64_t statsSecond;
 @property BOOL choseExpansion;
 @property(strong) NSStatusItem *item;
 @property(strong) SSHMenuPanel *popup;
@@ -123,7 +154,7 @@ static NSColor *rgb(unsigned color) {
         _popup.opaque=NO;
         _popup.hasShadow=YES;
         _popup.backgroundColor=NSColor.clearColor;
-        _popup.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+
         _popup.level=NSStatusWindowLevel;
         _popup.collectionBehavior=NSWindowCollectionBehaviorTransient |
             NSWindowCollectionBehaviorIgnoresCycle | NSWindowCollectionBehaviorCanJoinAllSpaces |
@@ -154,6 +185,7 @@ static NSColor *rgb(unsigned color) {
     _choseExpansion=NO; _expanded=nil;
     [self rebuild];
     [_popup orderFrontRegardless];
+    ssh_menu_wake();
     [self startMonitoring];
 }
 - (void)lostFocus:(NSNotification *)note { [self dismiss]; }
@@ -189,13 +221,14 @@ static NSColor *rgb(unsigned color) {
     if(_localMonitor) [NSEvent removeMonitor:_localMonitor];
     if(_globalMonitor) [NSEvent removeMonitor:_globalMonitor];
     _localMonitor=nil; _globalMonitor=nil;
-    _search=nil; _scroll=nil;
+    _search=nil; _scroll=nil; _filter=nil;
 }
 - (void)expand:(NSButton *)sender {
     NSNumber *key=@(sender.tag-1);
     _expanded=[key isEqual:_expanded]?nil:key;
     _choseExpansion=YES; _search=nil;
     [self rebuild];
+    ssh_menu_wake();
 }
 - (void)controlTextDidChange:(NSNotification *)note {
     if(note.object!=_search) return;
@@ -262,6 +295,7 @@ static NSColor *rgb(unsigned color) {
 - (void)selectFilter:(NSSegmentedControl *)sender {
     _filter=sender.selectedSegment ? [sender labelForSegment:sender.selectedSegment] : nil;
     [self rebuild];
+    ssh_menu_wake();
 }
 - (void)rebuild {
     BOOL en=[_model[@"en"] boolValue], ready=[_model[@"ready"] boolValue], busy=[_model[@"busy"] boolValue];
@@ -282,42 +316,91 @@ static NSColor *rgb(unsigned color) {
     NSString *query=_search.stringValue;
     BOOL editing=_search.currentEditor!=nil;
     CGFloat offset=_scroll.contentView.bounds.origin.y;
+    BOOL light=[_model[@"light"] boolValue], running=[_model[@"running"] boolValue];
+    BOOL stopping=[_model[@"disconnecting"] boolValue];
+    BOOL showList=rows.count>1 || [rows.firstObject[@"nodes"] count]>0;
+    BOOL showTabs=tabs.count>2;
+    NSUInteger focus=[_model[@"focus"] unsignedIntegerValue];
+    NSDictionary *profile=focus<rows.count ? rows[focus] : rows.firstObject;
+    NSColor *ink=rgb(light?0x172433:0xf4f7fb), *muted=rgb(light?0x536273:0xb1bdca);
+    NSColor *mint=rgb(light?0x08765b:0x78e4bd), *selected=rgb(light?0xd9f3e9:0x21443e);
+    NSColor *hover=rgb(light?0xe4eaf0:0x353f4c), *card=rgb(light?0xeaf0f5:0x293340);
+    NSColor *clear=NSColor.clearColor;
+    _popup.appearance=[NSAppearance appearanceNamed:light?NSAppearanceNameAqua:NSAppearanceNameDarkAqua];
     CGFloat width=354;
-    _fullHeight=MAX(1,count)*46+(nodes.count?36+34*nodes.count:0);
-    CGFloat listHeight=MIN(366,_fullHeight),height=184+listHeight;
+    _fullHeight=showList ? count*46+(nodes.count?36+34*nodes.count:0) : 0;
+    CGFloat top=68+(ready?66:0)+(showTabs?36:0);
+    CGFloat limit=MAX(60, _anchor.y-NSMinY(_anchorScreen.visibleFrame)-top-62);
+    CGFloat listHeight=MIN(MIN(366,limit),_fullHeight),height=top+listHeight+51;
     CGFloat anchor=0;
-    SSHList *v=[[SSHMenuBackground alloc] initWithFrame:NSMakeRect(0,0,width,height)];
-    NSImageView *logo=[NSImageView imageViewWithImage:ready?_onIcon:_offIcon];
-    logo.frame=NSMakeRect(15,17,26,26);
+    SSHList *v=[[SSHList alloc] initWithFrame:NSMakeRect(0,0,width,height)];
+    panelFill(v,rgb(light?0xf9fbfd:0x1b232e),18);
+    v.layer.borderWidth=0.7;
+    v.layer.borderColor=[ink colorWithAlphaComponent:.15].CGColor;
+    NSView *badge=[[NSView alloc] initWithFrame:NSMakeRect(15,14,39,39)];
+    panelFill(badge,ready?selected:card,12);
+    NSImageView *logo=[NSImageView imageViewWithImage:_offIcon];
+    logo.frame=NSMakeRect(5,5,29,29);
+    logo.contentTintColor=ready?mint:muted;
     logo.imageScaling=NSImageScaleProportionallyUpOrDown;
-    [v addSubview:logo];
-    NSTextField *title=[NSTextField labelWithString:@"SSH Tunnel"];
-    title.textColor=rgb(0xf5f6fa); title.font=[NSFont boldSystemFontOfSize:16]; title.frame=NSMakeRect(50,9,230,21);
-    [v addSubview:title];
-    NSTextField *status=[NSTextField labelWithString:_model[@"status"]];
-    status.font=[NSFont systemFontOfSize:12]; status.textColor=rgb(0xbcc3cc);
-    status.lineBreakMode=NSLineBreakByTruncatingTail; status.frame=NSMakeRect(50,31,226,18);
-    status.toolTip=status.stringValue;
-    [v addSubview:status];
-    SSHPower *power=[[SSHPower alloc] initWithFrame:NSMakeRect(width-61,17,45,25)];
+    [badge addSubview:logo]; [v addSubview:badge];
+    NSString *title=profile[@"name"]?:@"SSH Tunnel";
+    NSTextField *nameLabel=caption(v,title,NSMakeRect(65,12,width-139,23),17,NSFontWeightSemibold,ink);
+    nameLabel.toolTip=title;
+    NSString *state=ready?(en?@"Connected":@"Подключено"):(en?@"Disconnected":@"Отключено");
+    if(stopping)state=en?@"Disconnecting…":@"Отключение…";
+    else if(running && !ready)state=en?@"Connecting…":@"Подключение…";
+    else if(!rows.count)state=en?@"Add a profile to connect":@"Добавьте профиль";
+    NSColor *signal=stopping || (running && !ready)?NSColor.systemOrangeColor:ready?mint:muted;
+    NSView *dot=[[NSView alloc] initWithFrame:NSMakeRect(66,41,7,7)];
+    panelFill(dot,signal,3.5); [v addSubview:dot];
+    NSString *detail=[_model[@"node"] isKindOfClass:NSString.class]?_model[@"node"]:profile[@"mode"];
+    NSString *subtitle=detail?[NSString stringWithFormat:@"%@ · %@",state,detail]:state;
+    caption(v,subtitle,NSMakeRect(79,36,width-150,18),12,NSFontWeightMedium,signal).toolTip=subtitle;
+    SSHPower *power=[[SSHPower alloc] initWithFrame:NSMakeRect(width-61,21,45,25)];
     power.title=@""; power.bordered=NO;
     [power setButtonType:NSButtonTypeSwitch];
-    power.state=[_model[@"running"] boolValue]?NSControlStateValueOn:NSControlStateValueOff;
+    power.state=running?NSControlStateValueOn:NSControlStateValueOff;
     power.target=self; power.action=@selector(send:); power.tag=-1;
-    power.enabled=!busy && (rows.count || power.state);
-    [power setAccessibilityLabel:en?@"Connection":@"Подключение"];
+    power.enabled=!busy && (rows.count || running);
+    power.hidden=!rows.count && !running;
+    power.toolTip=running?(en?@"Disconnect":@"Отключить"):(en?@"Connect":@"Подключить");
+    [power setAccessibilityLabel:power.toolTip];
     [v addSubview:power];
-    NSSegmentedControl *segments=[NSSegmentedControl segmentedControlWithLabels:tabs trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(selectFilter:)];
-    segments.frame=NSMakeRect(10,58,width-20,28);
-    segments.segmentDistribution=NSSegmentDistributionFillEqually;
-    segments.selectedSegment=_filter?[tabs indexOfObject:_filter]:0;
-    [v addSubview:segments];
-    NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(8,93,width-16,listHeight)];
+    _statsSecond=UINT64_MAX;
+    if(ready) {
+        SSHList *stats=[[SSHList alloc] initWithFrame:NSMakeRect(12,68,width-24,56)];
+        panelFill(stats,card,11); [v addSubview:stats];
+        NSArray *labels=en?@[@"Download",@"Upload",@"Duration"]:@[@"Загрузка",@"Отдача",@"Время"];
+        NSArray *icons=@[@"arrow.down",@"arrow.up",@"clock"];
+        for(int i=0;i<3;i++) {
+            CGFloat x=12+i*110;
+            if(i) {
+                NSView *rule=[[NSView alloc] initWithFrame:NSMakeRect(x-12,11,1,34)];
+                panelFill(rule,[muted colorWithAlphaComponent:.2],0); [stats addSubview:rule];
+            }
+            symbol(stats,icons[i],NSMakeRect(x,9,13,13),i==0?mint:i==1?rgb(light?0x2466ad:0x86bfff):muted);
+            caption(stats,labels[i],NSMakeRect(x+17,8,79,16),11,NSFontWeightMedium,muted);
+            NSTextField *value=caption(stats,@"—",NSMakeRect(x,27,98,20),13,NSFontWeightSemibold,ink);
+            value.font=[NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightSemibold];
+            if(i==0)_download=value; else if(i==1)_upload=value; else _duration=value;
+        }
+    }
+    if(showTabs) {
+        NSSegmentedControl *segments=[NSSegmentedControl segmentedControlWithLabels:tabs trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(selectFilter:)];
+        segments.frame=NSMakeRect(10,top-36,width-20,28);
+        segments.segmentDistribution=NSSegmentDistributionFillProportionally;
+        segments.selectedSegment=_filter?[tabs indexOfObject:_filter]:0;
+        [v addSubview:segments];
+    }
+    NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(8,top,width-16,listHeight)];
     scroll.drawsBackground=NO; scroll.hasVerticalScroller=YES; scroll.autohidesScrollers=YES;
-    SSHList *doc=[[SSHList alloc] initWithFrame:NSMakeRect(0,0,width-16,_fullHeight)];
+    CGFloat rowWidth=width-16-(_fullHeight>listHeight?16:0);
+    SSHList *doc=[[SSHList alloc] initWithFrame:NSMakeRect(0,0,rowWidth,_fullHeight)];
     _scroll=scroll;
     CGFloat y=0;
     for (NSDictionary *row in rows) {
+        if(!showList) break;
         if (_filter && ![_filter isEqual:row[@"mode"]]) continue;
         BOOL active=[row[@"active"] boolValue];
         BOOL group=[row[@"nodes"] count]>0;
@@ -325,32 +408,31 @@ static NSColor *rgb(unsigned color) {
         SSHMenuButton *btn=[[SSHMenuButton alloc] init];
         btn.title=@""; btn.target=self; btn.action=@selector(send:);
         btn.bordered=NO; btn.alignment=NSTextAlignmentLeft; btn.tag=[row[@"index"] integerValue]+1;
-        btn.frame=NSMakeRect(0,y,width-16,44); btn.enabled=group || !busy; if(group)btn.action=@selector(expand:);
-        btn.wantsLayer=YES; btn.layer.cornerRadius=9;
-        if(active && !expanded) btn.layer.backgroundColor=rgb(0x30534e).CGColor;
+        btn.frame=NSMakeRect(0,y,rowWidth,44); btn.enabled=group || !busy; if(group)btn.action=@selector(expand:);
+        [btn style:active?selected:clear hover:active?selected:hover];
         NSString *name=row[@"name"];
         btn.toolTip=name;
         [btn setAccessibilityLabel:[NSString stringWithFormat:@"%@, %@",name,row[@"detail"]]];
         NSTextField *primary=[NSTextField labelWithString:name];
         primary.frame=NSMakeRect(8,4,282,18);
         primary.font=[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
-        primary.textColor=rgb(0xf5f6fa);
+        primary.textColor=ink;
         primary.lineBreakMode=NSLineBreakByTruncatingTail;
         [btn addSubview:primary];
         NSTextField *detail=[NSTextField labelWithString:row[@"detail"]];
         detail.frame=NSMakeRect(8,23,282,16);
         detail.font=[NSFont systemFontOfSize:12];
-        detail.textColor=active && !expanded?rgb(0xa7e8c9):rgb(0xbcc3cc);
+        detail.textColor=active?mint:muted;
         detail.lineBreakMode=NSLineBreakByTruncatingTail;
         [btn addSubview:detail];
         NSImageView *hint=[NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:expanded?@"chevron.down":active?@"checkmark":@"chevron.right" accessibilityDescription:active?(en?@"Connected":@"Подключено"):nil]];
         hint.frame=NSMakeRect(NSWidth(btn.frame)-32,13,18,18);
-        hint.contentTintColor=active?rgb(0xc4ffde):rgb(0xbcc3cc);
+        hint.contentTintColor=active?mint:muted;
         [btn addSubview:hint];
         [doc addSubview:btn]; y+=46;
         if(!expanded) continue;
         anchor=y-46;
-        NSSearchField *field=[[NSSearchField alloc] initWithFrame:NSMakeRect(18,y+4,302,28)];
+        NSSearchField *field=[[NSSearchField alloc] initWithFrame:NSMakeRect(16,y+4,rowWidth-22,28)];
         field.placeholderString=en?@"Search servers":@"Поиск по узлам";
         field.delegate=self; field.stringValue=query?:@"";
         [doc addSubview:field]; _search=field; y+=36;
@@ -359,36 +441,36 @@ static NSColor *rgb(unsigned color) {
         [doc addSubview:empty]; _noResults=empty;
         for(NSDictionary *node in nodes) {
             BOOL connected=active && [node[@"selected"] boolValue];
-            SSHNodeButton *b=[[SSHNodeButton alloc] initWithFrame:NSMakeRect(16,y,306,32)];
+            SSHNodeButton *b=[[SSHNodeButton alloc] initWithFrame:NSMakeRect(16,y,rowWidth-22,32)];
             b.target=self; b.action=@selector(send:); b.tag=btn.tag;
             b.node=[node[@"index"] integerValue]; b.enabled=!busy;
             b.title=@""; b.bordered=NO; b.toolTip=node[@"name"];
-            b.wantsLayer=YES; b.layer.cornerRadius=8;
-            if(connected)b.layer.backgroundColor=rgb(0x30534e).CGColor;
+            [b style:connected?selected:clear hover:connected?selected:hover];
             NSTextField *label=[NSTextField labelWithString:node[@"name"]];
             label.lineBreakMode=NSLineBreakByTruncatingTail;
-            label.frame=NSMakeRect(8,7,190,19); [b addSubview:label];
+            label.frame=NSMakeRect(8,7,rowWidth-140,19); [b addSubview:label];
             NSTextField *ping=[NSTextField labelWithString:[node[@"ping"] stringByAppendingString:connected?@"  ✓":@""]];
-            ping.frame=NSMakeRect(199,7,99,18);ping.font=[NSFont systemFontOfSize:12];
+            ping.frame=NSMakeRect(rowWidth-129,7,99,18);ping.font=[NSFont systemFontOfSize:12];
             ping.alignment=NSTextAlignmentRight;
-            ping.textColor=connected && ![node[@"ping"] hasPrefix:@"TCP "]?rgb(0xa7e8c9):rgb(0xbcc3cc);
+            ping.textColor=connected && ![node[@"ping"] hasPrefix:@"TCP "]?mint:muted;
             [b addSubview:ping]; [b setAccessibilityLabel:node[@"name"]];
             [b setAccessibilityValue:ping.stringValue];
             [doc addSubview:b];y+=34;
         }
     }
-    if(!count) {
-        NSTextField *empty=[NSTextField labelWithString:en?@"Add a profile in SSH Tunnel":@"Добавьте профиль в SSH Tunnel"];
-        empty.frame=NSMakeRect(12,12,310,20);[doc addSubview:empty];
-    }
-    scroll.documentView=doc; [v addSubview:scroll];
-    NSBox *line=[NSBox new]; line.boxType=NSBoxSeparator; line.frame=NSMakeRect(12,height-82,width-24,1);[v addSubview:line];
-    for(int i=0;i<2;++i){
-        NSString *label=i?(en?@"Quit SSH Tunnel":@"Завершить SSH Tunnel"):(en?@"Open SSH Tunnel":@"Открыть SSH Tunnel");
-        NSButton *b=[NSButton buttonWithTitle:label target:self action:i?@selector(send:):@selector(open:)];
-        b.bordered=NO; b.alignment=NSTextAlignmentLeft; b.frame=NSMakeRect(16,height-76+33*i,width-32,32);
-        b.attributedTitle=[[NSAttributedString alloc] initWithString:label attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:13],NSForegroundColorAttributeName:rgb(0xc3cad2)}];
-        b.tag=-2; [v addSubview:b];
+    if(showList) { scroll.documentView=doc; [v addSubview:scroll]; }
+    NSView *divider=[[NSView alloc] initWithFrame:NSMakeRect(15,height-48,width-30,1)];
+    panelFill(divider,[muted colorWithAlphaComponent:.22],0); [v addSubview:divider];
+    for(int i=0;i<2;++i) {
+        NSString *label=i?(en?@"Quit":@"Выйти"):(en?@"Open SSH Tunnel":@"Открыть SSH Tunnel");
+        SSHMenuButton *b=[[SSHMenuButton alloc] initWithFrame:NSMakeRect(i?width-99:8,height-41,i?91:width-111,33)];
+        [b style:clear hover:hover];
+        b.target=self; b.action=i?@selector(send:):@selector(open:);
+        symbol(b,i?@"power":@"macwindow",NSMakeRect(9,8,17,17),muted);
+        caption(b,label,NSMakeRect(32,7,NSWidth(b.frame)-34,19),13,NSFontWeightMedium,i?muted:ink);
+        [b setAccessibilityLabel:label]; b.tag=i?-2:0;
+        if(i)b.toolTip=en?@"Disconnect and quit SSH Tunnel":@"Отключиться и завершить SSH Tunnel";
+        [v addSubview:b];
     }
     NSRect screen=_anchorScreen.frame;
     CGFloat x=MAX(NSMinX(screen)+8,MIN(_anchor.x-width/2,NSMaxX(screen)-width-8));
@@ -404,6 +486,15 @@ static NSColor *rgb(unsigned color) {
 @end
 
 static SSHQuickMenu *menu;
+bool ssh_menu_needs_stats(uint64_t seconds) {
+    return menu.popup.visible && menu.duration && menu.statsSecond!=seconds;
+}
+void ssh_menu_stats(uint64_t seconds, const char *down, const char *up) {
+    menu.statsSecond=seconds;
+    menu.download.stringValue=[NSString stringWithUTF8String:down];
+    menu.upload.stringValue=[NSString stringWithUTF8String:up];
+    menu.duration.stringValue=[NSString stringWithFormat:@"%02llu:%02llu:%02llu",seconds/3600,(seconds/60)%60,seconds%60];
+}
 int ssh_menu_sync(const unsigned char *data, size_t length, int *node) {
     if (![NSThread isMainThread]) return 0;
     if (!menu) menu=[SSHQuickMenu new];

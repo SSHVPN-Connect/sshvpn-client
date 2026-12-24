@@ -3,7 +3,18 @@ use super::*;
 pub(super) struct Picker {
     pub id: egui::Id,
     pub point: egui::Pos2,
+    pub width: f32,
     pub enabled: bool,
+}
+
+impl Picker {
+    fn side(self, ui: &Ui) -> egui::AboveOrBelow {
+        if self.point.y < ui.max_rect().center().y {
+            egui::AboveOrBelow::Below
+        } else {
+            egui::AboveOrBelow::Above
+        }
+    }
 }
 
 impl Desktop {
@@ -14,113 +25,19 @@ impl Desktop {
         }
     }
 
-    pub(super) fn quick_nodes(&mut self, ui: &mut Ui, picker: Picker, index: usize) {
-        let profile = &self.client.profiles.entries[index];
-        let Some(sub) = &profile.subscription else {
-            return;
-        };
-        let Some(node) = sub.nodes.get(sub.selected) else {
-            return;
-        };
-        let id = crate::vless::probe_id(profile);
-        let caption = local("Узел подписки", "Subscription node");
-        let measured = self.latency.values.get(&(id, sub.selected)).copied();
-        let name = node.name.clone();
-        let button = self.quick_button(ui, picker, 248., caption, &name);
-        if let Some(delay) = measured {
-            ui.painter().text(
-                picker.point + vec2(90., -10.),
-                Align2::RIGHT_CENTER,
-                latency_label(delay),
-                FontId::proportional(12.),
-                latency_color(delay),
-            );
-        }
-        let mut pick = None;
-        if let Some(mut button) = button {
-            button.rect.min.x = button.rect.right() - 344.;
-            let sub = self.client.profiles.entries[index]
-                .subscription
-                .as_ref()
-                .unwrap();
-            dropdown::popup(ui, picker.id, &button, egui::AboveOrBelow::Above, |ui| {
-                let search = sub.nodes.len() > 5;
-                if search {
-                    text_input(
-                        ui,
-                        egui::TextEdit::singleline(&mut self.home.search)
-                            .hint_text(local("Поиск узла", "Search nodes"))
-                            .font(FontId::proportional(13.)),
-                    );
-                }
-                let query = self.home.search.trim().to_lowercase();
-                dropdown::list(
-                    ui,
-                    dropdown::Rows::Profiles { search },
-                    button.clicked().then_some(sub.selected),
-                    |ui| {
-                        let mut found = false;
-                        for (n, node) in sub.nodes.iter().enumerate() {
-                            if !query.is_empty()
-                                && !node.name.to_lowercase().contains(&query)
-                                && !node.endpoint.to_lowercase().contains(&query)
-                            {
-                                continue;
-                            }
-                            found = true;
-                            let key = (id, n);
-                            let endpoint = short_name(ui.painter(), &node.endpoint, 195.);
-                            let detail = if let Some(delay) = self.latency.values.get(&key) {
-                                format!("{} · {endpoint}", latency_label(*delay))
-                            } else if self.latency.active.contains(&key) {
-                                format!("{}… · {endpoint}", tr("Проверка"))
-                            } else {
-                                endpoint
-                            };
-                            if dropdown::item(ui, &node.name, Some(&detail), n == sub.selected)
-                                .on_hover_text(node_hint(
-                                    node,
-                                    self.latency.values.get(&key).copied().flatten(),
-                                ))
-                                .clicked()
-                            {
-                                ui.memory_mut(|m| m.close_popup());
-                                if n != sub.selected {
-                                    pick = Some(n);
-                                }
-                            }
-                        }
-                        if !found {
-                            ui.colored_label(muted(), local("Узлы не найдены", "No nodes found"));
-                        }
-                    },
-                );
-            });
-        }
-        if let Some(n) = pick {
-            if self.client.tunnel.is_some() {
-                self.home.confirm = Some(Switch::Node(index, n));
-            } else {
-                self.pick_home_node(index, n);
-            }
-        }
-        self.subscription_table(
-            ui,
-            index,
-            picker.point.y + 36.,
-            picker.enabled && !ui.memory(|m| m.any_popup_open()),
-        );
-    }
-
     fn quick_button(
         &mut self,
         ui: &mut Ui,
         picker: Picker,
-        width: f32,
         caption: &str,
         value: &str,
     ) -> Option<Response> {
-        let Picker { id, point, enabled } = picker;
+        let Picker {
+            id,
+            point,
+            enabled,
+            width,
+        } = picker;
         let rect = Rect::from_center_size(point, vec2(width, 54.));
         let mut button = ui.interact(
             rect,
@@ -172,7 +89,6 @@ impl Desktop {
                 enabled: picker.enabled && options.iter().any(|m| m.label() != method),
                 ..picker
             },
-            176.,
             local("Протокол", "Protocol"),
             method,
         ) else {
@@ -181,7 +97,7 @@ impl Desktop {
         let Some(index) = current else { return };
         let connected = self.client.tunnel.is_some();
         let mut chosen = None;
-        dropdown::popup(ui, picker.id, &button, egui::AboveOrBelow::Above, |ui| {
+        dropdown::popup(ui, picker.id, &button, picker.side(ui), |ui| {
             for &option in options {
                 let selected = option.label() == method;
                 let response = dropdown::item(ui, option.label(), None, selected);
@@ -249,19 +165,18 @@ impl Desktop {
         method: &str,
         current: Option<usize>,
     ) {
-        let Some(mut button) = self.quick_button(ui, picker, 208., tr("Профиль"), name)
-        else {
+        let Some(mut button) = self.quick_button(ui, picker, tr("Профиль"), name) else {
             return;
         };
         let mut chosen = None;
-        button.rect.max.x = button.rect.left() + 332.;
+        button.rect.max.x = button.rect.left() + picker.width.max(332.);
         let mut add = false;
         let entries = &self.client.profiles.entries;
         let labels: Vec<_> = (0..entries.len())
             .map(|i| self.preferred_method(i).label())
             .collect();
         let connected = self.client.tunnel.is_some();
-        dropdown::popup(ui, picker.id, &button, egui::AboveOrBelow::Above, |ui| {
+        dropdown::popup(ui, picker.id, &button, picker.side(ui), |ui| {
             if entries.len() > 5 {
                 text_input(
                     ui,
