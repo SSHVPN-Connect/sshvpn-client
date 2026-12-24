@@ -1011,12 +1011,7 @@ impl Desktop {
                                     "Последний замер задержки"
                                 },
                                 &match delay {
-                                    Some(m) => format!(
-                                        "{} · HTTPS {} {}",
-                                        latency_label(*delay),
-                                        m.https_ms,
-                                        tr("мс")
-                                    ),
+                                    Some(m) => format!("{} · HTTPS {} {}", latency_label(*delay), m.https_ms, tr("мс")),
                                     None => latency_label(None),
                                 },
                             );
@@ -1195,7 +1190,7 @@ impl Desktop {
                     }
                 }
                 ui.add_space(8.0);
-                surface(card(), 16, 8).show(ui, |ui| {
+                surface(card(), 16, 15).show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     let mut tabs = vec![(ProfileTab::Connection, "Подключение", 126.0)];
                     if can_manage {

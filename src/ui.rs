@@ -363,7 +363,6 @@ pub struct Desktop {
     welcome: Option<editor::Welcome>,
     awg_server: awg_server::Manager,
     self_hosted: bool,
-    subscription_import: bool,
     vless_host: Option<vless_server::Form>,
     hosted_access: usize,
     method_setup: bool,
@@ -469,7 +468,6 @@ impl Desktop {
             welcome: None,
             awg_server: Default::default(),
             self_hosted: false,
-            subscription_import: false,
             vless_host: None,
             hosted_access: 0,
             method_setup: false,
@@ -705,7 +703,6 @@ impl Desktop {
         self.discovery = Default::default();
         self.hosted_access = 0;
         self.self_hosted = false;
-        self.subscription_import = false;
         self.vless_host = None;
         if !self.guard_routing() {
             return;
@@ -817,10 +814,6 @@ impl Desktop {
                 } else {
                     self.connected_since = None;
                 }
-                if self.expanded_subscription(ui) {
-                    notice_bounds.max.y = 62.;
-                    return;
-                }
                 let on_home = self.home.visible;
                 screen_body(ui, "root-view", usize::from(!on_home), |ui| {
                     ui.set_min_size(ui.available_size());
@@ -859,10 +852,7 @@ impl Desktop {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 egui::Frame::NONE
-                                    .inner_margin(egui::Margin::symmetric(
-                                        if self.tools.page == 0 { 8 } else { 16 },
-                                        16,
-                                    ))
+                                    .inner_margin(egui::Margin::symmetric(16, 16))
                                     .show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
                                         ui.spacing_mut().item_spacing = vec2(8., 8.);

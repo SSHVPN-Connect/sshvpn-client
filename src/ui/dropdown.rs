@@ -47,11 +47,7 @@ pub(super) fn trigger(
         paint_menu_arrow(
             ui,
             rect.shrink(5.),
-            if caption.is_some() && rect.center().y >= ui.max_rect().center().y {
-                1. - k
-            } else {
-                k
-            },
+            if caption.is_some() { 1. - k } else { k },
         );
     }
 }

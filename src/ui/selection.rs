@@ -72,7 +72,7 @@ pub(super) fn selection_group<T: Copy + PartialEq>(
     let plain = (id == "server-technology" && ui.available_width() < 340.)
         || matches!(
             id,
-            "auth" | "awg-source" | "vless-source" | "awg-containers" | "profile-source"
+            "auth" | "awg-source" | "vless-source" | "awg-containers"
         );
     let through = matches!(id, "server-technology" | "profile-tabs" | "tools-mode");
     let single_row = id == "auth";
