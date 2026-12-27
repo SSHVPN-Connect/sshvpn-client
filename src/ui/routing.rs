@@ -12,6 +12,18 @@ impl Desktop {
         let picking = self.running_apps.is_open();
         #[cfg(target_os = "macos")]
         let picking = false;
+        #[cfg(windows)]
+        if picking && routing.by_application {
+            ui.label(
+                RichText::new(tr("Запущенные приложения"))
+                    .size(16.)
+                    .strong(),
+            );
+            ui.add_space(6.);
+            self.running_apps
+                .show(ui, &mut routing.applications, &mut self.client.notices);
+            return;
+        }
         if self.site_picker.is_open() {
             self.site_picker.show(ui, routing, &mut self.client.notices);
             return;
@@ -26,14 +38,6 @@ impl Desktop {
             .max_height(body_height)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                if picking {
-                    ui.label(
-                        RichText::new(tr("Запущенные приложения"))
-                            .size(16.)
-                            .strong(),
-                    );
-                    ui.add_space(4.);
-                }
                 routing_fields(
                     ui,
                     routing,
@@ -201,6 +205,7 @@ pub(super) fn ru_exclusion_control(
     let before = routing.exclude_ru;
     surface(rail(), 9, 12).show(ui, |ui| {
         ui.horizontal(|ui| {
+            ui.spacing_mut().interact_size.y=30.;
             ui.label(RichText::new(tr("Российские IP напрямую")).strong());
             info_tip(ui,tr(if routing.by_application {
                 "Доступно в режимах «Весь IPv4-трафик» и «Список CIDR»."

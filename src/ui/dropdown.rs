@@ -24,7 +24,11 @@ pub(super) fn trigger(
     p.rect(
         rect,
         9,
-        mix(rail(), hover_color(), hover),
+        if response.is_pointer_button_down_on() {
+            mix(hover_color(), text_color(), 0.09)
+        } else {
+            mix(rail(), hover_color(), hover)
+        },
         Stroke::new(1_f32, border()),
         StrokeKind::Inside,
     );
@@ -121,7 +125,10 @@ pub(super) fn item(ui: &mut Ui, name: &str, subtitle: Option<&str>, chosen: bool
             name,
         )
     });
-    if chosen || response.hovered() || response.has_focus() {
+    if response.is_pointer_button_down_on() {
+        ui.painter()
+            .rect_filled(rect, 7, mix(hover_color(), text_color(), 0.10));
+    } else if chosen || response.hovered() || response.has_focus() {
         ui.painter()
             .rect_filled(rect, 7, if chosen { hover_color() } else { row() });
     }
@@ -129,7 +136,9 @@ pub(super) fn item(ui: &mut Ui, name: &str, subtitle: Option<&str>, chosen: bool
         paint_action_icon(ui, rect.right_center() - vec2(15., 0.), "Готово", accent());
     }
     let mut origin = rect.left_center() + vec2(8., 0.);
-    if let Some(subtitle) = subtitle {
+    let detail = subtitle
+        .map(|value| names::compact_name(ui.painter(), value, (rect.width() - 36.).max(0.), 12.));
+    if let Some(subtitle) = detail.as_deref() {
         ui.painter().text(
             origin + vec2(0., 9.),
             Align2::LEFT_CENTER,
@@ -147,14 +156,22 @@ pub(super) fn item(ui: &mut Ui, name: &str, subtitle: Option<&str>, chosen: bool
         14.,
         if chosen { accent() } else { text_color() },
     );
-    if title != name && subtitle.is_none() {
-        response.on_hover_text(name)
+    if title != name || detail.as_deref() != subtitle {
+        response.on_hover_text(subtitle.map_or_else(|| name.to_owned(), |v| format!("{name}\n{v}")))
     } else {
         response
     }
 }
 
 pub(super) fn list_picker(ui: &mut Ui, key: &str, names: &[String], index: &mut usize) {
+    if names.is_empty() {
+        *index = 0;
+        ui.add_enabled_ui(false, |ui| {
+            ui.label("—");
+        });
+        return;
+    }
+    *index = (*index).min(names.len() - 1);
     let id = ui.make_persistent_id(key);
     let (_, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);

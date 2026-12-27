@@ -337,7 +337,12 @@ impl Client {
                 profile.awg_peer = None;
                 profile.connection = tunnel::Profile {
                     server: endpoint,
-                    user: "AWG".into(),
+                    user: if config.lines().any(|line| line.starts_with("# 22-pool=")) {
+                        "AWG-Pool"
+                    } else {
+                        "AWG"
+                    }
+                    .into(),
                     ..Default::default()
                 };
                 profile.encrypted_secret =

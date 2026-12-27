@@ -249,7 +249,10 @@ impl Desktop {
                     let reserve=if notifying {160.}else{0.}+if background{119.}else{0.};
                     if let Some((name,_,_,_,_))=show.as_ref().filter(|_|ui.available_width()>reserve+62.) {
                         let space=(ui.available_width()-reserve-12.).clamp(48.,214.);
-                        let label=compact_name(ui.painter(),name,space.max(20.),13.);
+                        let caption=if !ready && !busy && space>140. {
+                            if ENGLISH.get(){format!("Last · {name}")}else{format!("Последнее · {name}")}
+                        }else{name.clone()};
+                        let label=compact_name(ui.painter(),&caption,space.max(20.),13.);
                         ui.label(RichText::new(label).size(13.).color(if ready {mint()} else {text_color()}))
                           .on_hover_text(if ready {name.clone()}else if ENGLISH.get(){format!("Last connection · {name}")}else{format!("Последнее подключение · {name}")});
                     }
@@ -310,12 +313,22 @@ impl Desktop {
                 );
                 let count = self.client.profiles.entries.len();
                 if count > 1 {
+                    let width = if count < 100 { 28. } else { 40. };
+                    let center = rect.right_center() - vec2(width / 2., 0.);
+                    let chip = Rect::from_center_size(center, vec2(width, 26.));
+                    ui.painter().rect(
+                        chip,
+                        9,
+                        row(),
+                        Stroke::new(1_f32, border()),
+                        egui::StrokeKind::Inside,
+                    );
                     ui.painter().text(
-                        rect.right_center() - vec2(4., 0.),
-                        Align2::RIGHT_CENTER,
+                        center,
+                        Align2::CENTER_CENTER,
                         count.to_string(),
-                        FontId::proportional(12.),
-                        muted(),
+                        FontId::proportional(13.),
+                        text_color(),
                     );
                 }
                 if r.clicked() {
@@ -1011,7 +1024,12 @@ impl Desktop {
                                     "Последний замер задержки"
                                 },
                                 &match delay {
-                                    Some(m) => format!("{} · HTTPS {} {}", latency_label(*delay), m.https_ms, tr("мс")),
+                                    Some(m) => format!(
+                                        "{} · HTTPS {} {}",
+                                        latency_label(*delay),
+                                        m.https_ms,
+                                        tr("мс")
+                                    ),
                                     None => latency_label(None),
                                 },
                             );
@@ -1050,7 +1068,11 @@ impl Desktop {
         });
         let can_manage = awg_owner.is_some()
             || selected.is_some_and(|i| self.client.profiles.entries[i].manages_server());
-        if !can_manage && self.profile_tab == ProfileTab::Users {
+        let cascade = self.client.draft.mode == Mode::Awg
+            && (awg_owner.is_some() || self.client.draft.connection.user == "AWG-Pool");
+        if (!can_manage && self.profile_tab == ProfileTab::Users)
+            || (!cascade && self.profile_tab == ProfileTab::Cascade)
+        {
             self.profile_tab = ProfileTab::Connection;
         }
         let owner = selected.and_then(|index| {
@@ -1197,12 +1219,21 @@ impl Desktop {
                         tabs.push((ProfileTab::Users, "Пользователи", 132.0));
                     }
                     tabs.push((ProfileTab::Routing, "Маршрутизация", 143.0));
+                    if cascade {
+                        tabs.push((ProfileTab::Cascade, "Каскад", 102.));
+                        if ui.available_width() < 528. {
+                            for (tab, width) in tabs.iter_mut().zip([106., 110., 123., 86.]) {
+                                tab.2 = width;
+                            }
+                        }
+                    }
                     if let Some(tab) = selection_group(ui, "profile-tabs", self.profile_tab, &tabs)
                     {
                         if self.profile_tab == ProfileTab::Routing {
                             self.discard_routing();
                         }
                         self.profile_tab = tab;
+                        self.cascade.check_on_open = tab == ProfileTab::Cascade;
                         if tab == ProfileTab::Users {
                             self.access.refresh_if_stale();
                         }
@@ -1320,6 +1351,13 @@ impl Desktop {
                                             self.client.draft.mode,
                                         ),
                                     );
+                                }
+                            }
+                            ProfileTab::Cascade => {
+                                if let Some(owner) = &awg_owner {
+                                    self.cascade.show(ui, &self.client, owner);
+                                } else {
+                                    self.cascade.guest_view(ui, &self.client.draft);
                                 }
                             }
                             ProfileTab::Users if awg_owner.is_some() => {

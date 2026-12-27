@@ -180,21 +180,18 @@ impl Picker {
                 }
             }
         }
-        ui.label(
-            egui::RichText::new("Выберите программы, которые должны работать через туннель.")
-                .color(crate::ui::muted()),
-        );
-        ui.add_space(8.0);
+        use crate::ui::tr;
+        ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1_f32, crate::ui::muted());
         let mut refresh = false;
         ui.horizontal_wrapped(|ui| {
             ui.allocate_ui(egui::vec2(198., 40.), |ui| {
                 crate::ui::text_input(
                     ui,
                     egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Поиск по имени или пути"),
+                        .hint_text(tr("Поиск по имени или пути")),
                 )
             });
-            ui.checkbox(&mut self.all_processes, "Все процессы");
+            ui.checkbox(&mut self.all_processes, tr("Все процессы"));
             if self.worker.is_some() {
                 crate::ui::busy_action(ui, 110., "Поиск…");
             } else {
@@ -212,9 +209,15 @@ impl Picker {
         };
         let search = self.search.trim().to_lowercase();
         let mut matched = false;
+        let scroll = &mut ui.spacing_mut().scroll;
+        scroll.floating = false;
+        scroll.bar_width = 5.;
+        scroll.bar_inner_margin = 10.;
+        let space = (ui.clip_rect().bottom() - ui.cursor().top() - 90.).clamp(64., 320.);
         egui::ScrollArea::vertical()
             .id_salt("running-apps")
-            .max_height(186.0)
+            .max_height(space)
+            .auto_shrink([false, true])
             .show(ui, |ui| {
                 for row in self.rows.iter().filter(|row| {
                     (row.has_window || self.all_processes) && row.searchable.contains(&search)
@@ -237,13 +240,17 @@ impl Picker {
                                 ui.allocate_space(egui::vec2(20.0, 20.0));
                             }
                             ui.vertical(|ui| {
+                                ui.set_width((ui.available_width() - 42.).max(40.));
                                 ui.add(egui::Label::new(&row.name).truncate())
                                     .on_hover_text(row.path.display().to_string());
                                 if let Some(exe) = row.path.file_name() {
-                                    ui.label(
-                                        egui::RichText::new(exe.to_string_lossy())
-                                            .small()
-                                            .color(crate::ui::muted()),
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(exe.to_string_lossy())
+                                                .small()
+                                                .color(crate::ui::muted()),
+                                        )
+                                        .truncate(),
                                     );
                                 }
                             });
@@ -271,7 +278,7 @@ impl Picker {
                 }
             });
         if !matched && self.worker.is_none() && self.error.is_none() {
-            ui.label("Подходящие приложения не найдены.");
+            ui.label(tr("Подходящие приложения не найдены."));
         }
         ui.add_space(12.0);
         let mut apply = false;

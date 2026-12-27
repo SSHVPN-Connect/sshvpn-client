@@ -89,6 +89,7 @@ pub(super) fn action_icon(label: &str) -> Option<Icon> {
         "Управление сервером" => glyph!("server-cog"),
         "SSH-ключ" | "Приватный ключ" => glyph!("key-round"),
         "Маршрутизация" => glyph!("route"),
+        "Каскад" | "Cascade" => glyph!("network"),
         "OpenFlux" => glyph!("waves"),
         "Весь IPv4-трафик" | "Сайты" | "Sites" => glyph!("globe"),
         "RKN Block Checker" => glyph!("scan-search"),

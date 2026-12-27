@@ -344,7 +344,14 @@ impl Desktop {
                     }
                 }
             } else {
-                ui.label(lang("Сначала проверим установленные службы через SSH от root. Доступ сохранится вместе с профилем.", "Check installed services over SSH as root first. Credentials are saved with the profile."));
+                field_label(
+                    ui,
+                    lang(
+                        "Для проверки нужен root. Доступ SSH сохранится в профиле.",
+                        "Requires root. SSH access will be saved with the profile.",
+                    ),
+                );
+                ui.add_space(6.);
                 self.hosted_credentials(ui);
             }
             return;
@@ -490,8 +497,20 @@ impl Desktop {
             } else {
                 ("Сохранить", 108.)
             };
+            let draft = &self.client.draft;
+            let has_input = if self.client.profiles.selected.is_some()
+                || self.method_setup
+                || (hosted && (self.hosted_access != 0 || self.discovery.checked()))
+            {
+                true
+            } else if !hosted && matches!(draft.mode, Mode::Awg | Mode::Vless) {
+                !self.client.password.trim().is_empty()
+            } else {
+                !draft.connection.server.trim().is_empty()
+                    && !draft.connection.user.trim().is_empty()
+            };
             if ui
-                .add_enabled_ui(!hosted || !self.discovery.pending(), |ui| {
+                .add_enabled_ui(has_input && (!hosted || !self.discovery.pending()), |ui| {
                     form_action(ui, label, width, true)
                 })
                 .inner
@@ -1038,26 +1057,21 @@ impl Desktop {
                 })
             .max(110.)
                 - if self.installing_ssh() { 30. } else { 0. };
-            let desired = if importing {
-                216.
-            } else if self.vless_host.is_some() {
-                480.
-            } else if self.self_hosted {
-                326.
-            } else if self.client.draft.mode == Mode::Vless {
-                158.
-            } else if self.client.draft.mode == Mode::Awg {
-                294.
-            } else if self.client.draft.authentication == Authentication::Key {
-                298.
+            // Keep the tab strip and footer fixed. Invitation import has no protocol row.
+            let body_height = if tabs {
+                limit.min(
+                    290. + if importing {
+                        if compact {
+                            43.
+                        } else {
+                            48.
+                        }
+                    } else {
+                        0.
+                    },
+                )
             } else {
-                216.
-            };
-            let body_height = if creating && !self.method_setup && self.animate_connection {
-                ctx.animate_value_with_time(id.with("body-height"), desired, 0.22)
-                    .min(limit)
-            } else {
-                limit.min(if tabs { desired } else { 460. })
+                limit.min(if importing { 216. } else { 460. })
             };
             ui.add_space(if compact { 5. } else { 10. });
             ui.visuals_mut().widgets.inactive.fg_stroke.color = muted();
@@ -1069,7 +1083,7 @@ impl Desktop {
             if importing {
                 self.invitations
                     .show(ctx, &mut self.client, Some(ui), Some(body_height));
-                close
+                close || (!self.invitations.is_import_open() && self.client.editing)
             } else {
                 egui::ScrollArea::vertical()
                     .id_salt((
@@ -1078,7 +1092,7 @@ impl Desktop {
                         self.vless_host.is_some(),
                         self.client.draft.mode == Mode::Awg,
                     ))
-                    .auto_shrink([false, true])
+                    .auto_shrink([false, !tabs])
                     .max_height(body_height)
                     .show(ui, |ui| {
                         let transition = changed(

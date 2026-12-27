@@ -182,6 +182,9 @@ impl Desktop {
         let connected = self.client.tunnel.is_some();
         let mut chosen = None;
         dropdown::popup(ui, picker.id, &button, egui::AboveOrBelow::Above, |ui| {
+            let labels: Vec<_> = options.iter().map(|option| option.label()).collect();
+            let width = widest_label(ui, &FontId::proportional(14.), &labels) + 48.;
+            ui.set_width(ui.available_width().max(width));
             for &option in options {
                 let selected = option.label() == method;
                 let response = dropdown::item(ui, option.label(), None, selected);

@@ -89,7 +89,12 @@ fn qr_version(frames: &[String]) -> Option<qrcode::Version> {
     )
 }
 fn qr_bitmap(data: &str, version: qrcode::Version) -> Option<egui::ColorImage> {
-    let code = qrcode::QrCode::with_version(data.as_bytes(), version, qrcode::EcLevel::L).ok()?;
+    // Match qr_version's single byte segment. Automatic segmentation can add
+    // mode headers that overflow a frame at the byte capacity boundary.
+    let mut bits = qrcode::bits::Bits::new(version);
+    bits.push_byte_data(data.as_bytes()).ok()?;
+    bits.push_terminator(qrcode::EcLevel::L).ok()?;
+    let code = qrcode::QrCode::with_bits(bits, qrcode::EcLevel::L).ok()?;
     let side = code.width() + 8;
     let mut gray = vec![255; side * side];
     for y in 0..code.width() {
@@ -102,7 +107,7 @@ fn qr_bitmap(data: &str, version: qrcode::Version) -> Option<egui::ColorImage> {
     Some(egui::ColorImage::from_gray([side, side], &gray))
 }
 
-struct Share {
+pub(super) struct Share {
     name: String,
     config: String,
     link: Result<String, String>,
@@ -113,7 +118,7 @@ struct Share {
     next_frame: f64,
 }
 impl Share {
-    fn new(name: &str, config: String) -> Self {
+    pub(super) fn new(name: &str, config: String) -> Self {
         Self {
             name: name.into(),
             link: amnezia_link(name, &config),
@@ -125,7 +130,7 @@ impl Share {
             next_frame: 0.,
         }
     }
-    fn show(
+    pub(super) fn show(
         &mut self,
         ctx: &egui::Context,
         message: &mut Option<Result<&'static str, String>>,
@@ -283,11 +288,14 @@ impl Share {
                                 .collect()
                         });
                         if self.qr.is_none() {
-                            *message = Some(Err(lang(
-                                "Слишком большой QR-код. Скачайте файл.",
-                                "QR too large. Save the file instead.",
-                            )
-                            .into()));
+                            let error = if self.native && data.len() > 2953 {
+                                lang("Конфигурация не помещается в один QR-код. Скачайте файл.",
+                                     "Configuration exceeds one QR code. Save the file instead.")
+                            } else {
+                                lang("Не удалось создать QR-код. Скопируйте конфигурацию или скачайте файл.",
+                                     "Could not create QR code. Copy the configuration or save the file.")
+                            };
+                            *message = Some(Err(error.into()));
                         }
                     }
                     if compact_pill(ui, lang("Копировать", "Copy"), 136., false).clicked()
@@ -323,7 +331,7 @@ impl Share {
     }
 }
 #[cfg(windows)]
-fn save_awg(ext: &str, data: &str) -> Result<bool, String> {
+pub(super) fn save_awg(ext: &str, data: &str) -> Result<bool, String> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::UI::Controls::Dialogs::*;
     let filter: Vec<_> = format!("AWG (*.{ext})\0*.{ext}\0\0")
@@ -354,7 +362,7 @@ fn save_awg(ext: &str, data: &str) -> Result<bool, String> {
     Ok(true)
 }
 #[cfg(not(windows))]
-fn save_awg(ext: &str, data: &str) -> Result<bool, String> {
+pub(super) fn save_awg(ext: &str, data: &str) -> Result<bool, String> {
     use std::io::Write;
 
     let dir = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("HOME")?).join("Downloads");
@@ -369,6 +377,28 @@ fn save_awg(ext: &str, data: &str) -> Result<bool, String> {
         })
         .map_err(|e: std::io::Error| e.to_string())
 }
+#[test]
+fn amnezia_qr_at_byte_capacity() {
+    let codec = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let mut seed = 6u32;
+    let raw: Vec<u8> = (0..195)
+        .map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 24) as u8
+        })
+        .collect();
+    let frames = qr_frames(&format!("vpn://{}", codec.encode(raw))).unwrap();
+    assert_eq!(frames[0].len(), 271);
+    assert!(qr_bitmap(&frames[0], qr_version(&frames).unwrap()).is_some());
+}
+
+#[test]
+fn pool_attachment_survives_share_and_import() {
+    let raw="[Interface]\nAddress = 10.1.1.1/32\n[Peer]\nEndpoint = example.org:1234\n# 22-pool=YWJjZA==";
+    let link = amnezia_link("Pool", raw).unwrap();
+    assert_eq!(crate::awg_import::decode(&link).unwrap(), raw);
+}
+
 #[test]
 fn share_round_trip() {
     let config="[Interface]\nPrivateKey = test==\nAddress = 10.1.1.1/32\nDNS = 1.1.1.1, 1.0.0.1\n[Peer]\nPublicKey = abc=\nEndpoint = example.org:1234";
@@ -394,7 +424,7 @@ fn share_round_trip() {
     }
 }
 
-fn lang<'a>(ru: &'a str, en: &'a str) -> &'a str {
+pub(super) fn lang<'a>(ru: &'a str, en: &'a str) -> &'a str {
     if ENGLISH.get() {
         en
     } else {
@@ -481,6 +511,45 @@ fn make_profile(
         encrypted_secret: Some(secret),
         ..Default::default()
     })
+}
+
+pub(super) fn undo_pool_peer(
+    owner: &SavedProfile,
+    container: &str,
+    key: &str,
+) -> Result<(), String> {
+    request(
+        owner,
+        json!({"action":"revoke","container":container,"id":key}),
+    )
+    .map(|_| ())
+}
+
+pub(super) fn pool_peer(
+    owner: &SavedProfile,
+    container: &str,
+    name: String,
+) -> Result<(String, String), String> {
+    let prepared = request(
+        owner,
+        json!({"action":"create","container":container,"name":name}),
+    )?;
+    let key = prepared.key.clone();
+    let (_, profile) = register(owner, name, prepared)?;
+    Ok((key, Client::connection_secret(&profile)?))
+}
+
+pub(super) fn cascade_peer(
+    owner: &SavedProfile,
+    container: &str,
+    name: String,
+) -> Result<String, String> {
+    let prepared = request(
+        owner,
+        json!({"action":"create","container":container,"name":name}),
+    )?;
+    let (_, profile) = register(owner, name, prepared)?;
+    Client::connection_secret(&profile)
 }
 
 fn register(

@@ -156,7 +156,7 @@ pub(crate) fn valid_user(user: &str) -> bool {
     })
 }
 
-fn generate(path: &Path) -> Result<String, String> {
+pub(crate) fn generate(path: &Path) -> Result<String, String> {
     let exe = system_program(r"OpenSSH\ssh-keygen.exe")?;
     let result = Command::new(exe)
         .creation_flags(0x0800_0000)
@@ -184,7 +184,7 @@ fn generate(path: &Path) -> Result<String, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn write_bootstrap_key(path: &Path, key: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_bootstrap_key(path: &Path, key: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     fs::OpenOptions::new()
         .create_new(true)
@@ -194,7 +194,7 @@ fn write_bootstrap_key(path: &Path, key: &[u8]) -> std::io::Result<()> {
         .write_all(key)
 }
 #[cfg(windows)]
-fn write_bootstrap_key(path: &Path, key: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_bootstrap_key(path: &Path, key: &[u8]) -> std::io::Result<()> {
     use std::{
         io,
         mem::{size_of, size_of_val},

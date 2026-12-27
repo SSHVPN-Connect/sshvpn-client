@@ -185,7 +185,7 @@ impl Picker {
             surface(rail(), 9, 8).show(ui, |ui| {
                 action_row(ui, |ui| {
                     ui.strong("IPList");
-                    ui.colored_label(muted(), self.items.len().to_string());
+                    crate::ui::badge(ui, &self.items.len().to_string(), false);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (r, x) = toolbar_button(ui, "Закрыть");
                         paint_action_icon(ui, r.center(), "×", text_color());

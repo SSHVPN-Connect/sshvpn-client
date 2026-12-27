@@ -182,8 +182,10 @@ impl Editor {
                 ui.label(lang("Изменения только для этой стратегии. Повторы применяются ко всему правилу. 0 — как в оригинале.","Only this strategy changes. Repeats apply to the entire rule. 0 uses the original values."));
                 for rule in &mut self.rules{
                     ui.push_id(&rule.name,|ui|ui.horizontal_wrapped(|ui|{
-                        let mut on=!rule.disabled;
-                        if setting_switch(ui,&rule.name,&mut on){rule.disabled=!on}
+                        let mut on = !rule.disabled;
+                        if setting_switch(ui, &rule.name, &mut on) {
+                            rule.disabled = !on;
+                        }
                         ui.strong(&rule.name);
                         if rule.adjustable{
                             ui.add_enabled(on,egui::DragValue::new(&mut rule.repeats).range(0..=32).prefix(lang("Повторы · ","Repeats · ")));

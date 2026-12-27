@@ -473,6 +473,7 @@ fn browsing_another_profile_keeps_the_last_quick_connection_target() {
         ..Default::default()
     });
     desktop.new_profile();
+    assert!(desktop.new_profile_editor.is_some());
     assert_eq!(desktop.client.profiles.selected, Some(1));
     assert!(desktop.routing_dirty());
 }
@@ -891,10 +892,16 @@ fn profile_controls_align_in_both_themes() {
                             center("Пароль приватного ключа") + 50. < center("Отмена"),
                             "passphrase cut off at {height}"
                         );
-                        assert!(y < password_top, "the key picker needs additional room");
+                        assert!(
+                            (y - password_top).abs() <= 1.,
+                            "key tab shifted: {y} vs {password_top}"
+                        );
                     }
                     if page == "subscription" {
-                        assert!(y > password_top, "the short link form should shrink");
+                        assert!(
+                            (y - password_top).abs() <= 1.,
+                            "import tab shifted: {y} vs {password_top}"
+                        );
                     }
                     if page == "import" {
                         assert!((center("Конфигурация AWG") - center("Открыть .conf")).abs() <= 1.);
@@ -1793,6 +1800,10 @@ fn managed_awg_uses_vault_for_all_methods_without_creating_ssh_profiles() {
             frame = draw(vec![]);
             assert!(has_label(&frame, previous));
             assert!(!has_label(&frame, "Настроить VLESS"));
+            assert!(
+                ctx.memory(|m| m.focused()).is_none(),
+                "Pointer-opened VLESS restored keyboard focus"
+            );
         }
     }
     assert_eq!(d.hosted_access, 2);
@@ -2150,6 +2161,8 @@ fn outgoing_screen_moves_without_live_controls_or_overlapping_content() {
         "page",
         "connection-mode",
         "checker-mode",
+        "cascade-view",
+        "cascade-pages",
     ] {
         let ctx = egui::Context::default();
         let colors = [Color32::RED, Color32::GREEN, Color32::BLUE];
@@ -2496,6 +2509,70 @@ fn scrolling_does_not_stretch_profile_cards() {
         measure(0.);
         let top = measure(0.);
         let scrolled = measure(450.);
-        assert!(top > 100. && (top - scrolled).abs() < 1., "{top} vs {scrolled}");
+        assert!(
+            top > 100. && (top - scrolled).abs() < 1.,
+            "{top} vs {scrolled}"
+        );
+    }
+}
+
+#[test]
+fn shared_controls_pointer_states_and_dropdown_at_700() {
+    for light in [false, true] {
+        let ctx = egui::Context::default();
+        Desktop::apply_appearance(
+            &ctx,
+            &Appearance {
+                light,
+                ..Default::default()
+            },
+        );
+        let mut selected = 99;
+        let options: Vec<_> = (0..35).map(|i| format!("Server {i}")).collect();
+        let mut center = egui::Pos2::ZERO;
+        let mut toggle_value = false;
+        for step in 0..10 {
+            let mut events = vec![];
+            if step > 0 {
+                events.push(egui::Event::PointerMoved(center));
+                if step == 2 || step == 3 {
+                    events.push(egui::Event::PointerButton {
+                        pos: center,
+                        button: egui::PointerButton::Primary,
+                        pressed: step == 2,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+            let frame = ctx.run(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.set_width(320.);
+                        ui.horizontal(|ui| {
+                            let b = badge(ui, "Мой профиль", true);
+                            assert!(!b.sense.senses_click());
+                            assert!(b.rect.height() >= 26.);
+                            ui.add_enabled_ui(false, |ui| {
+                                assert!(!compact_pill(ui, "Сохранить", 130., true).enabled());
+                                assert!(!setting_switch(ui, "VPN", &mut toggle_value));
+                            });
+                        });
+                        center = ui.next_widget_position() + vec2(55., 20.);
+                        dropdown::list_picker(ui, "audit", &options, &mut selected);
+                        assert_eq!(selected, 34);
+                    });
+                },
+            );
+            if step == 9 {
+                assert!(frame.shapes.iter().any(
+                    |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.job.text=="Server 33")
+                ));
+            }
+        }
     }
 }

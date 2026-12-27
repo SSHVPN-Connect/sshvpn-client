@@ -827,7 +827,7 @@ impl Desktop {
         }
         if can_demo && !has_nodes {
             let demo_pos = rect.center_bottom() - vec2(0., 36.);
-            let area = Rect::from_center_size(demo_pos, vec2(112., 40.));
+            let area = Rect::from_center_size(demo_pos, vec2(136., 40.));
             let caption = if demo.is_some() {
                 local("Выйти из демо", "Exit demo")
             } else {

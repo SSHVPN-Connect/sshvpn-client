@@ -1,5 +1,6 @@
 #[path = "awg_server.rs"]
 mod awg_server;
+mod cascade;
 #[path = "icons.rs"]
 mod icons;
 #[cfg(target_os = "macos")]
@@ -75,12 +76,12 @@ mod i18n;
 mod motion;
 mod names;
 pub(crate) use motion::*;
+mod discovery;
 mod openflux;
 mod routing;
 mod selection;
 mod server_access;
 mod services;
-mod discovery;
 mod settings;
 mod updates;
 mod vless_panel;
@@ -169,6 +170,7 @@ enum ProfileTab {
     Connection,
     Users,
     Routing,
+    Cascade,
 }
 
 const TOAST_MOTION: Duration = Duration::from_millis(260);
@@ -362,6 +364,9 @@ pub struct Desktop {
     home: home::Home,
     welcome: Option<editor::Welcome>,
     awg_server: awg_server::Manager,
+    cascade: cascade::Panel,
+    #[cfg(debug_assertions)]
+    pool_demo: Option<Box<cascade::Panel>>,
     self_hosted: bool,
     vless_host: Option<vless_server::Form>,
     hosted_access: usize,
@@ -467,6 +472,11 @@ impl Desktop {
             home: Default::default(),
             welcome: None,
             awg_server: Default::default(),
+            cascade: Default::default(),
+            #[cfg(debug_assertions)]
+            pool_demo: std::env::args_os()
+                .any(|a| a == "--preview-pools")
+                .then(|| Box::new(cascade::Panel::demo_access())),
             self_hosted: false,
             vless_host: None,
             hosted_access: 0,
@@ -704,9 +714,7 @@ impl Desktop {
         self.hosted_access = 0;
         self.self_hosted = false;
         self.vless_host = None;
-        if !self.guard_routing() {
-            return;
-        }
+        // Preserve the draft on cancel. A successful profile change resets routing.
         let mut editor = self.client.new_profile_editor();
         if self.client.tunnel.is_none() {
             editor.keep_selection_on_insert = None;
@@ -792,6 +800,7 @@ impl Desktop {
         self.tools.poll(ctx, &mut self.client);
         if self.new_profile_editor.is_none() {
             self.awg_server.poll(ctx, &mut self.client);
+            self.cascade.poll(ctx, &mut self.client);
         }
         self.latency.poll();
         if self.latency.running() {
@@ -1075,6 +1084,14 @@ impl eframe::App for Desktop {
                 tray.status(ready, busy, self.appearance.english);
             }
             self.animate_connection &= crate::tray::visible(frame);
+        }
+        #[cfg(debug_assertions)]
+        if let Some(demo) = self.pool_demo.as_mut() {
+            if demo.preview_access(ctx) {
+                self.pool_demo = None;
+                ctx.request_repaint();
+            }
+            return;
         }
         self.paint(ctx);
     }

@@ -103,8 +103,8 @@ impl Desktop {
         {
             self.latency.start(profile);
         }
-        if subscription {
-            if ui
+        if subscription
+            && ui
                 .add_enabled_ui(editable && !self.latency.checking(profile), |ui| {
                     compact_pill(ui, "Обновить подписку", 184., false)
                 })
@@ -114,20 +114,19 @@ impl Desktop {
                     "Wait for the check to finish and disconnect before refreshing.",
                 ))
                 .clicked()
-                && self.focus_subscription(index)
-            {
-                let draft = self.client.draft.clone();
-                let Some(sub) = &draft.subscription else {
-                    return;
-                };
-                let source = sub.source.clone();
-                self.profile_setup = Some(thread::spawn(move || {
-                    let url = crate::credentials::decrypt(&source)
-                        .map_err(|_| "Не удалось открыть подписку.")?;
-                    crate::vless::prepare(draft, &url)
-                }));
-                self.client.editing = true;
-            }
+            && self.focus_subscription(index)
+        {
+            let draft = self.client.draft.clone();
+            let Some(sub) = &draft.subscription else {
+                return;
+            };
+            let source = sub.source.clone();
+            self.profile_setup = Some(thread::spawn(move || {
+                let url = crate::credentials::decrypt(&source)
+                    .map_err(|_| "Не удалось открыть подписку.")?;
+                crate::vless::prepare(draft, &url)
+            }));
+            self.client.editing = true;
         }
     }
 
@@ -149,7 +148,7 @@ impl Desktop {
             return;
         };
         ui.add_space(8.);
-        ui.label(RichText::new(format!("{} · {}", tr("Узлы подписки"), sub.nodes.len())).strong());
+        crate::ui::count_heading(ui, tr("Узлы подписки"), sub.nodes.len());
         let id = crate::vless::probe_id(profile);
         ui.label(
             RichText::new(tr("Двойной щелчок подключает к узлу"))

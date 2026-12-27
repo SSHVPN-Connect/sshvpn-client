@@ -823,7 +823,7 @@ impl Tools {
                     ui.add_space(10.);
                     surface(card(),12,12).show(ui,|ui|{
                         ui.set_min_width(ui.available_width());
-                        ui.strong(format!("{} · {}",lang("Проверка завершена","Test complete"),self.scores.len()));
+                        crate::ui::count_heading(ui, lang("Проверка завершена","Test complete"), self.scores.len());
                         if let Some((a,b))=controls(&self.scores){
                             {ui.label(lang("Без Zapret · HTTPS до / после","Without Zapret · HTTPS before / after"));}
                             for (name,x,y,ex,ey) in [("Discord",a.discord,b.discord,&a.discord_error,&b.discord_error),("YouTube",a.youtube,b.youtube,&a.youtube_error,&b.youtube_error)]{

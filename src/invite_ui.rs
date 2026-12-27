@@ -779,7 +779,15 @@ impl InviteUi {
                 let ready = self.worker.is_none() && self.result.is_none();
                 ui.add_enabled_ui(ready, |ui| {
                     crate::ui::right_actions(ui, |ui| {
-                        start = crate::ui::form_action(ui, "Активировать", 136.0, true).clicked();
+                        let complete = !self.encoded.trim().is_empty()
+                            && (!invites::needs_legacy_code(&self.encoded)
+                                || !self.code.trim().is_empty());
+                        start = ui
+                            .add_enabled_ui(complete, |ui| {
+                                crate::ui::form_action(ui, "Активировать", 136.0, true)
+                            })
+                            .inner
+                            .clicked();
                         close = crate::ui::form_action(ui, "Отмена", 90.0, false).clicked();
                     });
                 });

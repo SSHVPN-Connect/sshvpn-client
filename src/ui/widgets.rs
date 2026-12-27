@@ -314,7 +314,11 @@ pub(crate) fn screen_strip(
     if slide.outgoing.is_some() {
         body.set_clip_rect(viewport.intersect(viewport.translate(offset)));
     }
-    if preview_height > 0. && !matches!(region, "profile-tab" | "routing-options") {
+    let animate_height = matches!(
+        region,
+        "profile-tab" | "routing-options" | "cascade-view" | "cascade-pages"
+    );
+    if preview_height > 0. && !animate_height {
         body.set_min_height(preview_height.min(viewport.height().max(0.)));
     }
     draw(&mut body, None);
@@ -322,7 +326,7 @@ pub(crate) fn screen_strip(
     let mut layout = body.min_rect().translate(-offset);
     // Keep the card and its clip on the same timeline as the tab contents.
     // A reversal starts at the last displayed height, even mid-transition.
-    if matches!(region, "profile-tab" | "routing-options") && slide.outgoing.is_some() {
+    if animate_height && slide.outgoing.is_some() {
         layout.set_height(egui::lerp(slide.source_height..=layout.height(), progress));
     }
     slide.height = layout.height();
@@ -641,20 +645,68 @@ pub(super) fn segmented_progress(
 }
 
 pub(crate) fn badge(ui: &mut Ui, label: &str, active: bool) -> Response {
-    ui.add(
-        egui::Button::new(RichText::new(tr(label)).small().color(if active {
-            mint()
-        } else {
-            accent()
-        }))
-        .corner_radius(18)
-        .stroke(Stroke::NONE)
-        .fill(if active {
-            palette(0x203b35, 0xdaf3e7)
+    let label = tr(label);
+    let color = if active {
+        palette(0xbde2ff, 0x1b5277)
+    } else {
+        text_color()
+    };
+    let font = FontId::proportional(13.);
+    let width = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), color)
+        .size()
+        .x
+        .ceil()
+        + 20.;
+    let (r, response) = ui.allocate_exact_size(
+        vec2(width.max(28.).min(ui.available_width()), 26.),
+        Sense::hover(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
+    let painter = ui.painter();
+    painter.rect(
+        r,
+        9,
+        if active {
+            palette(0x20384c, 0xe3f2ff)
         } else {
             soft()
-        }),
-    )
+        },
+        Stroke::new(1_f32, border()),
+        StrokeKind::Inside,
+    );
+    painter.with_clip_rect(r.intersect(ui.clip_rect())).text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font,
+        color,
+    );
+    if width > r.width() {
+        response.on_hover_text(label.to_string())
+    } else {
+        response
+    }
+}
+
+pub(crate) fn count_heading(ui: &mut Ui, title: &str, count: usize) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.;
+        ui.add_sized(
+            [
+                ui.painter()
+                    .layout_no_wrap(title.to_owned(), FontId::proportional(14.), text_color())
+                    .size()
+                    .x
+                    .ceil()
+                    + 3.,
+                26.,
+            ],
+            egui::Label::new(RichText::new(title).size(14.).strong()).extend(),
+        );
+        badge(ui, &count.to_string(), false);
+    });
 }
 
 pub(crate) fn mix(from: Color32, to: Color32, factor: f32) -> Color32 {
@@ -699,13 +751,21 @@ pub(crate) fn icon_button(ui: &mut Ui, label: &str, danger: bool) -> (Rect, Resp
     };
     if danger {
         paint_danger(ui, rect, hover);
+        if response.is_pointer_button_down_on() {
+            ui.painter()
+                .rect_filled(rect, 9, error_color().gamma_multiply(0.18));
+        }
         return (rect, response.on_hover_text(tr(tip)));
     }
     ui.painter().rect(
         rect,
         9,
-        mix(rail(), hover_color(), hover),
-        Stroke::new(1.0_f32, border()),
+        if response.is_pointer_button_down_on() {
+            mix(hover_color(), text_color(), 0.12)
+        } else {
+            mix(rail(), hover_color(), hover)
+        },
+        Stroke::new(1.0_f32, mix(border(), muted(), hover * 0.55)),
         StrokeKind::Inside,
     );
     (rect, response.on_hover_text(tr(tip)))
@@ -744,7 +804,7 @@ pub(super) fn tunnel_switch_width(ui: &Ui) -> f32 {
 }
 
 pub(super) fn setting_switch(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(38.0, 30.0), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.clicked() {
         *value = !*value;
@@ -754,7 +814,16 @@ pub(super) fn setting_switch(ui: &mut Ui, label: &str, value: &mut bool) -> bool
     });
     let active = *value;
     let t = animated_flag(ui, response.id.with("setting"), active, 0.2);
-    let track = mix(row(), accent_fill(), t);
+    let rect = rect.shrink2(vec2(0., 4.));
+    let track = mix(
+        mix(row(), accent_fill(), t),
+        text_color(),
+        if response.is_pointer_button_down_on() {
+            0.16
+        } else {
+            0.
+        },
+    );
     let knob = mix(muted(), palette(0x0c1218, 0x243609), t);
     let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11., t);
     let outline = if response.has_focus() || response.hovered() {
@@ -797,8 +866,12 @@ pub(super) fn tunnel_switch(ui: &mut Ui, enabled: bool, pending: bool) -> Respon
     ui.painter().rect(
         rect,
         9,
-        mix(rail(), hover_color(), hover),
-        Stroke::new(1.0_f32, border()),
+        if response.is_pointer_button_down_on() {
+            mix(hover_color(), text_color(), 0.12)
+        } else {
+            mix(rail(), hover_color(), hover)
+        },
+        Stroke::new(1.0_f32, mix(border(), muted(), hover * 0.55)),
         StrokeKind::Inside,
     );
     if wide {
@@ -956,13 +1029,26 @@ pub(crate) fn control(ui: &mut Ui, size: egui::Vec2, label: &str) -> (Rect, Resp
     });
     if response.clicked() {
         let pass = ui.ctx().cumulative_pass_nr();
-        ui.data_mut(|d| d.insert_temp(egui::Id::new("last-control"), (pass, response.id)));
+        // Only keyboard activation needs focus restored after a dialog closes.
+        let pointer = response.clicked_by(egui::PointerButton::Primary);
+        ui.data_mut(|d| {
+            let key = egui::Id::new("last-control");
+            if pointer {
+                d.remove::<(u64, egui::Id)>(key);
+            } else {
+                d.insert_temp(key, (pass, response.id));
+            }
+        });
     }
+    let danger = matches!(
+        label,
+        "Удалить" | "Удалить профиль" | "Отозвать" | "Delete" | "Revoke" | "Delete profile"
+    );
     if response.has_focus() && ui.is_enabled() {
         ui.painter().rect_stroke(
             rect.expand(2.),
             10,
-            Stroke::new(1.5_f32, accent()),
+            Stroke::new(1.5_f32, if danger { error_color() } else { accent() }),
             StrokeKind::Outside,
         );
     }
@@ -975,6 +1061,13 @@ pub(crate) fn control(ui: &mut Ui, size: egui::Vec2, label: &str) -> (Rect, Resp
         )
     } else {
         u8::from(response.hovered()) as f32
+    };
+    let hover = if response.is_pointer_button_down_on() {
+        1.0
+    } else if !ui.is_enabled() {
+        0.
+    } else {
+        hover
     };
     (rect, response, hover)
 }
@@ -1027,6 +1120,10 @@ pub(super) fn paint_danger(ui: &Ui, rect: Rect, hover: f32) {
 pub(super) fn danger_action(ui: &mut Ui, label: &str, width: f32) -> Response {
     let (rect, response, hover) = control(ui, vec2(width, 36.), label);
     paint_danger(ui, rect, hover);
+    if response.is_pointer_button_down_on() {
+        ui.painter()
+            .rect_filled(rect, 9, error_color().gamma_multiply(0.18));
+    }
     paint_action_content(ui, rect, label, error_color());
     response
 }
