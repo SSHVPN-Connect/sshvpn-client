@@ -41,13 +41,17 @@ exec /usr/local/libexec/ssh-tunnel-vpn --multi"#;
 
 enum Status {
     ConfiguringAdapter,
-    Ready,
+    Ready(Ipv4Addr),
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct AdapterCache(Arc<Mutex<HashMap<u128, Arc<wintun::Adapter>>>>);
 
 impl AdapterCache {
+    pub(crate) fn clear(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
     pub(crate) fn remove(&self, id: u128) -> Option<Arc<wintun::Adapter>> {
         self.0
             .lock()
@@ -71,7 +75,7 @@ pub(crate) fn new_adapter_id() -> Result<u128, String> {
     Ok(u128::from_be_bytes(bytes))
 }
 
-fn adapter_label(profile: &str, ip: Ipv4Addr) -> String {
+pub(crate) fn adapter_label(profile: &str, ip: Ipv4Addr) -> String {
     let mut label = String::new();
     let mut units = 0;
     for ch in profile.trim().chars() {
@@ -123,6 +127,7 @@ pub struct Vpn {
     cancelled: Arc<AtomicBool>,
     status: mpsc::Receiver<Result<Status, String>>,
     worker: Option<JoinHandle<io::Result<()>>>,
+    pub(crate) peer: Option<Ipv4Addr>,
     ready: bool,
     configuring_adapter: bool,
 }
@@ -267,7 +272,7 @@ impl Vpn {
                     if let Some(trace) = connecting.take() {
                         trace.finish("ready");
                     }
-                    let result = tx.send(Ok(Status::Ready)).map_err(|e| e.to_string())
+                    let result = tx.send(Ok(Status::Ready(ip))).map_err(|e| e.to_string())
                         .and_then(|()| forward(&mut network, stdin, &frames_rx, &worker_cancelled, &worker_traffic));
                     let graceful = if result.is_ok() && worker_cancelled.load(Ordering::Acquire) {
                         log.step("wait_for_server_exit", || wait_for_ssh_exit(&child_for_worker, &frames_rx)).map_err(|error| error.to_string())
@@ -303,6 +308,7 @@ impl Vpn {
             cancelled,
             status,
             worker: Some(worker),
+            peer: None,
             ready: false,
             configuring_adapter: false,
         })
@@ -315,7 +321,8 @@ impl Vpn {
                     Status::ConfiguringAdapter => {
                         self.configuring_adapter = true;
                     }
-                    Status::Ready => {
+                    Status::Ready(ip) => {
+                        self.peer = Some(ip);
                         self.configuring_adapter = false;
                         self.ready = true;
                     }
@@ -754,6 +761,22 @@ fn set_dns(index: u32, enable: bool) -> Result<(), String> {
         "Set-DnsClientServerAddress -InterfaceIndex {index} {option}"
     ))
     .map(|_| ())
+}
+
+/// Bind the encrypted resolver to the same uplink as the SSH transport.
+/// The per-app virtual adapter explicitly excludes this endpoint.
+pub(crate) fn uplink_name(server: Ipv4Addr) -> Result<String, String> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::ConvertInterfaceLuidToAlias;
+    let route = Routes::best_path(server)?;
+    let mut name = [0u16; 257];
+    let status = unsafe {
+        ConvertInterfaceLuidToAlias(&route.InterfaceLuid, name.as_mut_ptr(), name.len())
+    };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status as i32).to_string());
+    }
+    let end = name.iter().position(|&x| x == 0).unwrap_or(name.len());
+    String::from_utf16(&name[..end]).map_err(|e| e.to_string())
 }
 
 impl Routes {

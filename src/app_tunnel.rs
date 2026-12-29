@@ -14,6 +14,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 pub struct AppTunnel {
+    pub(crate) peer: Option<Ipv4Addr>,
     ssh: Option<Tunnel>,
     resolving: Option<mpsc::Receiver<Result<Ipv4Addr, String>>>,
     startup: Option<(Profile, bool, String, Vec<String>)>,
@@ -39,6 +40,7 @@ impl AppTunnel {
             })
             .map_err(|error| error.to_string())?;
         Ok(Self {
+            peer: None,
             ssh: None,
             resolving: Some(receiver),
             startup: Some((profile.clone(), password_auth, secret, paths)),
@@ -71,6 +73,7 @@ impl AppTunnel {
                 Err(mpsc::TryRecvError::Empty) => return Ok(()),
                 Err(_) => return Err("Поиск IP-адреса прерван.".into()),
             };
+            self.peer = Some(server);
             self.resolving = None;
             let (profile, password_auth, secret, paths) =
                 self.startup.take().expect("pending SSH startup");
@@ -245,7 +248,7 @@ pub fn configuration(server: Ipv4Addr, port: u16, paths: Vec<String>) -> Value {
         "inbounds": [{
             "type": "tun", "tag": "app-tun", "interface_name": "SSH Tunnel Apps",
             "address": ["172.30.255.1/30", "fd53:5353:4150::1/126"],
-            "auto_route": true, "strict_route": false,
+            "auto_route": true, "strict_route": false, "dns_mode": "disabled",
             "route_exclude_address": [format!("{server}/32")],
             "stack": "system"
         }],
@@ -292,6 +295,7 @@ mod tests {
         assert_eq!(config["route"]["rules"][0]["network"], "tcp");
         assert_eq!(config["route"]["rules"][1]["action"], "reject");
         assert_eq!(config["route"]["final"], "direct");
+        assert_eq!(config["inbounds"][0]["dns_mode"], "disabled");
         assert_eq!(
             config["inbounds"][0]["route_exclude_address"][0],
             "192.0.2.10/32"

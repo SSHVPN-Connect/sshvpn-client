@@ -80,6 +80,8 @@ mod discovery;
 mod openflux;
 mod routing;
 mod selection;
+#[cfg(windows)]
+mod protection;
 mod server_access;
 mod services;
 mod settings;
@@ -325,6 +327,8 @@ enum UpdateJob {
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Appearance {
+    #[cfg(windows)]
+    protection: protection::Settings,
     idle_return: settings::IdleReturn,
     scene: usize,
     light: bool,
@@ -378,6 +382,8 @@ pub struct Desktop {
     latency: crate::vless::Latency,
     pending_switch: Option<(usize, Option<usize>, bool)>,
     switched_profile: bool,
+    #[cfg(windows)]
+    protection: protection::State,
     failed_connection: bool,
 
     routing: Option<crate::profiles::Ipv4Routing>,
@@ -488,6 +494,8 @@ impl Desktop {
             latency: Default::default(),
             pending_switch: None,
             switched_profile: false,
+            #[cfg(windows)]
+            protection: Default::default(),
             failed_connection: false,
             routing: None,
             site_picker: Default::default(),
@@ -823,6 +831,8 @@ impl Desktop {
                 } else {
                     self.connected_since = None;
                 }
+                #[cfg(windows)]
+                self.protection_banner(ui);
                 let on_home = self.home.visible;
                 screen_body(ui, "root-view", usize::from(!on_home), |ui| {
                     ui.set_min_size(ui.available_size());
@@ -1028,6 +1038,8 @@ impl eframe::App for Desktop {
                     quick_menu::ssh_menu_reveal_error();
                 }
                 self.switched_profile = false;
+                #[cfg(windows)]
+                self.protection.lost();
                 self.failed_connection = true;
                 self.client.report(Err(error), None);
                 self.client.disconnect();
@@ -1093,6 +1105,8 @@ impl eframe::App for Desktop {
             }
             return;
         }
+        #[cfg(windows)]
+        self.sync_protection(ctx);
         self.paint(ctx);
     }
 }
