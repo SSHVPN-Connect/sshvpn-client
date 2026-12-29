@@ -8,6 +8,7 @@ impl Desktop {
         index: usize,
         top: f32,
         enabled: bool,
+        reveal: f32,
     ) {
         let screen = parent.max_rect();
         let width = (screen.width() - 40.).min(940.);
@@ -20,7 +21,11 @@ impl Desktop {
                 .layout(Layout::top_down(Align::Min)),
         );
         let ui = &mut panel;
-        ui.set_clip_rect(bounds.intersect(parent.clip_rect()));
+        let mut visible = bounds;
+        visible.max.y = egui::lerp(bounds.top()..=bounds.bottom(), reveal);
+        ui.set_clip_rect(visible.intersect(parent.clip_rect()));
+        ui.multiply_opacity(reveal);
+        let enabled = enabled && reveal >= 1.;
         ui.spacing_mut().item_spacing.y = 0.;
         let Some(sub) = &self.client.profiles.entries[index].subscription else {
             return;
@@ -36,13 +41,25 @@ impl Desktop {
             StrokeKind::Inside,
         );
         let toolbar = table.top() + 24.;
-        ui.painter().text(
-            pos2(left + 14., toolbar),
-            Align2::LEFT_CENTER,
-            format!("{} · {count}", tr("Узлы подписки")),
-            FontId::proportional(14.),
-            text_color(),
-        );
+        if picker::details_button(
+            ui,
+            Rect::from_center_size(pos2(left + 106., toolbar), vec2(192., 36.)),
+            true,
+        ) && !ui.memory(|m| m.any_popup_open())
+            && self.home.confirm.is_none()
+        {
+            self.home.details_open = false;
+            ui.ctx().request_repaint();
+        }
+        if width >= 746. {
+            ui.painter().text(
+                pos2(left + 216., toolbar),
+                Align2::LEFT_CENTER,
+                format!("{} · {count}", tr("Узлы подписки")),
+                FontId::proportional(14.),
+                text_color(),
+            );
+        }
         ui.add_space(4.);
         ui.add_enabled_ui(enabled, |ui| {
             right_actions(ui, |ui| {
@@ -107,9 +124,9 @@ impl Desktop {
                     Some(m) => (
                         false,
                         if order > 0 {
-                            m.https_ms
+                            m.estimated_ms()
                         } else {
-                            u128::MAX - m.https_ms
+                            u128::MAX - m.estimated_ms()
                         },
                     ),
                     None => (true, 0),
@@ -185,7 +202,7 @@ impl Desktop {
                         Stroke::new(0.5_f32, border()),
                     );
                     let response =
-                        response.on_hover_text(node_hint(node, result.copied().flatten()));
+                        response.on_hover_text(node_hint(node, result.copied()));
                     if enabled && (response.double_clicked() || response.clicked()) {
                         pick = Some((n, response.double_clicked()));
                     }

@@ -62,9 +62,9 @@ Source: "{#PayloadDir}\OPENFLUX-*.txt"; DestDir: "{app}\licenses"; Flags: ignore
 Source: "openflux-source.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#PayloadDir}\xray.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#PayloadDir}\XRAY-LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
-Source: "{#PayloadDir}\sing-box.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#PayloadDir}\libcronet.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#PayloadDir}\SING-BOX-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#PayloadDir}\sing-box.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\libcronet.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PayloadDir}\SING-BOX-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "sing-box-source.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\Twemoji-LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\assets\lucide\LICENSE"; DestDir: "{app}\licenses"; DestName: "Lucide-LICENSE.txt"; Flags: ignoreversion

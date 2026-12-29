@@ -58,6 +58,7 @@ fn cascade_menu_and_route_labels_fit_narrow_windows() {
             state: json!({
                 "installed":true,"default":"direct","balance":false,"effective":"direct",
                 "exits":[{"id":"u01","name":"Exit 01","endpoint":"exit.example.com:51820","status":"up","fallback":"block"}],
+                "shared":[{"id":"panel","name":"RU","countries":["RU"],"enabled":true,"path":"direct"}],
                 "personal":[{"id":"r01","name":"Office","path":"up:u01","enabled":true}]
             }),
             ..Default::default()
@@ -110,7 +111,7 @@ fn cascade_menu_and_route_labels_fit_narrow_windows() {
         }
         d.cascade.add_rule = section == 2 || section == 10;
         if section == 1 {
-            d.cascade.fallback = Some(("u01".into(), 1));
+            d.cascade.exit_editor = Some(exits::Editor::new(&d.cascade.state["exits"][0]));
         }
         let height = if devices { 850. } else { 520. };
         let mut draw = |events| {
@@ -159,5 +160,191 @@ fn cascade_menu_and_route_labels_fit_narrow_windows() {
             assert!(find(&frame, label).is_none());
         }
         assert!(d.cascade.job.is_none());
+    }
+}
+
+#[test]
+fn synced_rule_shows_all_lists_and_balanced_exits() {
+    let paths = choices(&json!({"exits":[{"id":"a","name":"Paris"},{"id":"b","name":"Oslo"}]}));
+    let mut rule = json!({"name":"Media, News","path":"up:a","balance":["up:a","up:b"]});
+    assert_eq!(
+        pools::rule_title(&rule, &paths),
+        "Media, News → Paris / Oslo"
+    );
+    rule["balance"] = Value::Null;
+    assert_eq!(pools::rule_title(&rule, &paths), "Media, News → Paris");
+}
+
+#[test]
+fn shared_dropdowns_at_700_in_both_themes() {
+    for light in [false, true] {
+        for picker in [
+            "default",
+            "kind",
+            "country",
+            "destination",
+            "source",
+            "fallback",
+        ] {
+            let ctx = egui::Context::default();
+            let mut d = super::super::tests::layout_fixture(&ctx);
+            d.appearance.light = light;
+            Desktop::apply_appearance(&ctx, &d.appearance);
+            let mut panel = Panel {
+                state: json!({"default":"direct","shared":[],"personal":[],"countries":["ru","fr","nl"],"exits":[{"id":"a","name":"Paris"}]}),
+                add_rule: picker != "default",
+                shared_editor: Some(Default::default()),
+                kind: 2,
+                ..Default::default()
+            };
+            let servers = vec![(
+                "Test AWG".to_owned(),
+                (d.client.draft.clone(), "awg".to_owned()),
+            )];
+            let exit_picker = matches!(picker, "source" | "fallback");
+            if exit_picker {
+                let current = json!({"id":"b","name":"Berlin","endpoint":"example.org:443","fallback":"block"});
+                panel.exit_editor = Some(exits::Editor::new(&current));
+                panel.state["exits"].as_array_mut().unwrap().push(current);
+            }
+            let mut draw = |events| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 580.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            ui.set_width(414.);
+                            if picker == "default" {
+                                assert!(panel.shared_rules(ui).is_none());
+                            }
+                        });
+                        if exit_picker {
+                            assert!(panel.exit_dialog(ctx, &servers).is_none());
+                        } else if picker != "default" {
+                            assert!(panel.rule_dialog(ctx).is_none());
+                        }
+                    },
+                )
+            };
+            let find = |out: &egui::FullOutput, name: &str| {
+                out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.job.text == name => {
+                        Some(Rect::from_min_size(t.pos, t.galley.size()))
+                    }
+                    _ => None,
+                })
+            };
+            for _ in 0..24 {
+                draw(vec![]);
+            }
+            if picker == "source" {
+                assert!(find(&draw(vec![]), "Выберите сервер").is_none());
+                let frame = draw(vec![]);
+                let address = find(&frame, "example.org:443").unwrap();
+                for caption in ["Текущий адрес", "Название выхода", "Если сервер недоступен"]
+                {
+                    assert!((address.left() - find(&frame, caption).unwrap().left()).abs() < 2.);
+                }
+                let pos = find(&frame, "Заменить").unwrap().center();
+                for pressed in [true, false] {
+                    draw(vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ]);
+                }
+                let mut positions = Vec::new();
+                for _ in 0..30 {
+                    let frame = draw(vec![]);
+                    if let Some(rect) = find(&frame, "Если сервер недоступен") {
+                        positions.push(rect.top().round() as i32);
+                    }
+                }
+                positions.dedup();
+                assert!(
+                    positions.len() > 3,
+                    "missing expansion animation: {positions:?}"
+                );
+            }
+            if picker == "source" {
+                let initial = find(&draw(vec![]), "Если сервер недоступен").unwrap().top();
+                for label in [
+                    "Вставить конфигурацию",
+                    "Выбрать сервер",
+                    "Отменить замену",
+                    "Заменить",
+                ] {
+                    let pos = find(&draw(vec![]), label).unwrap().center();
+                    for pressed in [true, false] {
+                        draw(vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: Default::default(),
+                            },
+                        ]);
+                    }
+                    let mut frames = vec![];
+                    for _ in 0..32 {
+                        let frame = draw(vec![]);
+                        frames.push(
+                            find(&frame, "Если сервер недоступен")
+                                .unwrap()
+                                .top()
+                                .round() as i32,
+                        );
+                    }
+                    frames.dedup();
+                    if label == "Отменить замену" || label == "Заменить" {
+                        assert!(frames.len() > 3, "{label}: {frames:?}");
+                    } else {
+                        assert!(
+                            frames.iter().all(|y| (*y as f32 - initial).abs() < 2.),
+                            "{label}: {frames:?}"
+                        );
+                    }
+                }
+            }
+            let (selected, other) = match picker {
+                "source" => ("Выберите сервер", "Test AWG"),
+                "fallback" => ("Блокировать интернет", "Paris"),
+                "kind" => ("Страна", "Домен"),
+                "country" => ("RU", "NL"),
+                _ => ("Через первый сервер", "Paris"),
+            };
+            let pos = find(&draw(vec![]), selected)
+                .unwrap_or_else(|| panic!("{picker} trigger"))
+                .center();
+            for pressed in [true, false] {
+                draw(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]);
+            }
+            for _ in 0..8 {
+                draw(vec![]);
+            }
+            let rect = find(&draw(vec![]), other).unwrap_or_else(|| panic!("{picker} popup"));
+            assert!(
+                rect.left() >= 0.
+                    && rect.top() >= 0.
+                    && rect.right() <= 700.
+                    && rect.bottom() <= 580.
+            );
+        }
     }
 }

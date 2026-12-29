@@ -645,6 +645,101 @@ fn invited_profiles_hide_users_and_credentials_but_keep_routing() {
 }
 
 #[test]
+fn home_subscription_details_toggle() {
+    for size in [vec2(700., 520.), vec2(3440., 1376.)] {
+        let ctx = egui::Context::default();
+        let mut d = layout_fixture(&ctx);
+        d.appearance.scene = 8;
+        d.home.visible = true;
+        let mut profile = d.client.draft.clone();
+        profile.mode = Mode::Vless;
+        profile.subscription = Some(crate::vless::Subscription {
+            announcement: None,
+            source: vec![],
+            selected: 0,
+            nodes: ["node-one", "node-two"]
+                .into_iter()
+                .map(|name| crate::vless::Node {
+                    name: name.into(),
+                    endpoint: format!("{name}.example.org:443"),
+                })
+                .collect(),
+        });
+        d.client.profiles.entries = vec![profile.clone()];
+        d.client.profiles.selected = Some(0);
+        d.client.draft = profile;
+        let mut draw = |events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0., 0.), size)),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            d.paint_home(ui);
+                        });
+                },
+            )
+        };
+        let find = |frame: &egui::FullOutput, label: &str| {
+            frame.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text == label => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+        };
+        let mut previous = None;
+        for expanded in [false, true, false] {
+            let mut steps = 0;
+            for _ in 0..28 {
+                let frame = draw(vec![]);
+                let y = find(&frame, "Подключить").unwrap().y;
+                if let Some(last) = previous {
+                    let delta: f32 = y - last;
+                    assert!(delta.abs() < size.y * 0.04, "jump: {delta}");
+                    if delta.abs() > 0.01 {
+                        assert_eq!(delta < 0., expanded);
+                        steps += 1;
+                    }
+                }
+                previous = Some(y);
+            }
+            if expanded {
+                assert!(steps > 8);
+            }
+            let frame = draw(vec![]);
+            let pos = find(
+                &frame,
+                if expanded {
+                    "Скрыть подробности"
+                } else {
+                    "Подробнее о подписке"
+                },
+            )
+            .unwrap();
+            assert!(pos.y < size.y);
+            assert_eq!(find(&frame, "node-two").is_some(), expanded);
+            assert!(frame.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Mesh(mesh) if mesh.vertices.iter().any(|v|v.pos.y==size.y && v.pos.x==0.))));
+            for pressed in [true, false] {
+                draw(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ]);
+            }
+        }
+    }
+}
+
+#[test]
 fn double_click_connects_selected_subscription_node() {
     let ctx = egui::Context::default();
     let temp = tempfile::tempdir().unwrap();

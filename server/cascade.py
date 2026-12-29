@@ -184,7 +184,8 @@ def connect(env, login=None):
 
 
 def revision(state):
-    data = [state["routing"], [[u["id"], u["name"], u["fallback"]] for u in state["upstreams"]]]
+    data = [state["routing"], [[u["id"], u["name"], u["fallback"], u.get("endpoint")] for u in state["upstreams"]]]
+    data.append([[v["id"], v.get("name"), v.get("kind")] for v in state.get("lists", [])])
     data.append([[c["public_key"], c["policy"]] for c in state["clients"]])
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
@@ -247,12 +248,83 @@ def destination(kind, value):
     return value.lower()
 
 
-def device_rules(raw, device, call, paths, action=None, outbound=None):
+def list_title(item):
+    if item.get("name"):
+        return item["name"]
+    if item.get("kind") == "country":
+        return (item.get("source") or "?").upper()
+    return item.get("id") or "?"
+
+
+def shared_change(req, state, call, paths):
+    routing = state["routing"]
+    rules = routing["rules"]
+    op, path = req["op"], req.get("path")
+    require(not req.get("client"), "target")
+    if op == "shared_default":
+        require(path in paths, "target")
+        routing["default"] = path
+        if routing.get("balance", {}).get("on"):
+            routing["balance"]["on"] = False
+    else:
+        new = op == "shared_add"
+        if new:
+            rule = {"enabled": True}
+            rules.append(rule)
+        else:
+            index = next((i for i, r in enumerate(rules) if r["id"] == req.get("id")), None)
+            require(index is not None, "stale")
+            rule = rules[index]
+        if op == "shared_move":
+            step = req.get("step")
+            require(type(step) is int and step in (-1, 1) and 0 <= index + step < len(rules), "target")
+            rules[index], rules[index + step] = rules[index + step], rule
+        elif op == "shared_toggle":
+            rule["enabled"] = not rule.get("enabled", True)
+        elif op == "shared_delete":
+            rules.pop(index)
+        elif op in ("shared_add", "shared_edit"):
+            require(path in paths or (path is None and rule.get("balance")), "target")
+            if path is not None:
+                rule["outbound"] = path
+                rule.pop("balance", None)
+                rule.pop("balance_fb", None)
+            if "lists" in req:
+                keys = req["lists"]
+                catalog = {item["id"]: item["kind"] for item in state["lists"]}
+                require(isinstance(keys, list) and keys and all(key in catalog for key in keys), "stale")
+                require(len({catalog[key] == "domains" for key in keys}) == 1, "address")
+                rule["lists"] = list(dict.fromkeys(keys))
+            else:
+                kind = req.get("kind")
+                if kind == "country":
+                    source = req.get("source")
+                    require(isinstance(source, str) and re.fullmatch("[a-zA-Z]{2}", source), "address")
+                    source = source.lower()
+                    require(source in state.get("country_codes", []) or source.upper() in state.get("country_codes", []), "address")
+                else:
+                    source = destination(kind, req.get("source"))
+                name = "" if kind == "country" else source[:40]
+                rule["lists"] = [call("POST", "lists", {"kind":kind,"name":name,"source":source})["id"]]
+        else:
+            raise ValueError("target")
+    call("PUT", "routing", routing)
+
+
+def rule_view(rule, lists):
+    items = [lists.get(key, {}) for key in rule["lists"]]
+    return dict(id=rule["id"], name=", ".join(map(list_title, items)),
+                countries=[list_title(item) for item in items if item.get("kind") == "country" and not item.get("name")],
+                path=rule["outbound"], enabled=rule.get("enabled", True),
+                balance=["up:" + key for key in rule.get("balance") or []])
+
+
+def device_rules(raw, device, call, paths, action=None, outbound=None, *, owner=False):
     client = next(c for c in raw["clients"] if client_id(c) == device)
     policy = dict(client["policy"])
     rules = [dict(r) for r in policy.get("rules") or []]
     marker = "22-pool:" + device
-    if any(r.get("comment") != marker for r in rules):
+    if not owner and any(r.get("comment") != marker for r in rules):
         require(not action, "denied")
         return None
     names = {x["id"]: x["name"] for x in raw.get("lists", [])}
@@ -265,7 +337,7 @@ def device_rules(raw, device, call, paths, action=None, outbound=None):
         if op == "rule":
             require(action.get("path") in paths and len(rules) < 32, "denied")
             source = destination(action.get("kind"), action.get("source"))
-            require(all(names.get(r["lists"][0]) != source for r in rules), "duplicate_rule")
+            require(all(names.get(key) != source for r in rules for key in r["lists"]), "duplicate_rule")
             lid = call("POST", "lists", {"kind": action["kind"], "name": source, "source": source})["id"]
             rules.append(dict(lists=[lid], outbound=action["path"], comment=marker))
         else:
@@ -277,8 +349,9 @@ def device_rules(raw, device, call, paths, action=None, outbound=None):
                 require(rule["outbound"] in paths, "denied")
                 rule["enabled"] = not rule.get("enabled", True)
     else:
-        return [dict(id=r["id"], name=names.get(r["lists"][0], "?"), path=r["outbound"],
-                     enabled=r.get("enabled", True)) for r in rules if r["outbound"] in paths]
+        lists = {item["id"]: item for item in raw.get("lists", [])}
+        return [dict(rule_view(r, lists), external=r.get("comment") != marker)
+                for r in rules if r["outbound"] in paths]
     policy.update(rules=rules, rules_mode="custom")
     if policy != client["policy"]:
         call("PUT", "clients/" + quote(client["public_key"], safe=""), policy)
@@ -322,7 +395,9 @@ def manage(req, call):
         # The owner's editor can only address the AWG peer of the open profile.
         own = next((c for c in state["clients"] if c["public_key"] == req.get("peer")), None)
         require(own and not req.get("client"), "target")
-        device_rules(state, client_id(own), call, paths, req)
+        device_rules(state, client_id(own), call, paths, req, owner=True)
+    elif op.startswith("shared_"):
+        shared_change(req, state, call, paths)
     elif op == "disable_shared":
         # Explicit one-time migration. Preserve list definitions and individual policies.
         routing = state["routing"]
@@ -330,16 +405,25 @@ def manage(req, call):
         for rule in routing["rules"]:
             rule["enabled"] = False
         call("PUT", "routing", routing)
-    elif op in ("fallback", "remove", "probe"):
+    elif op in ("fallback", "edit_exit", "remove", "probe"):
         uid = req["id"]
         require("up:" + uid in paths and re.fullmatch(r"[a-zA-Z0-9_-]+", uid), "target")
         if op == "probe":
             info = call("POST", "probe", {"outbound": "up:" + uid})
             result["probe"] = {k: info.get(k) for k in ("ok", "ip", "cc", "latency_ms", "via")}
             result["probe"]["id"] = uid
-        elif op == "fallback":
+        elif op in ("fallback", "edit_exit"):
             require(req["path"] in paths and req["path"] != "up:" + uid, "target")
-            call("PUT", "upstreams/" + uid, {"fallback": req["path"]})
+            patch = {"fallback": req["path"]}
+            if op == "edit_exit":
+                name = req.get("name")
+                require(isinstance(name, str) and 0 < len(name.strip()) <= 64, "target")
+                patch["name"] = name.strip()
+                if "config" in req:
+                    config = req["config"]
+                    require(isinstance(config, str) and 0 < len(config.strip()) <= 65536, "target")
+                    patch["config"] = config.strip()
+            call("PUT", "upstreams/" + uid, patch)
         else:
             call("DELETE", "upstreams/" + uid)
     elif op == "trace":
@@ -363,7 +447,9 @@ def manage(req, call):
         result["probe"]["via"] = resolved(result["probe"].get("via"))
     if "trace" in result:
         result["trace"]["effective"] = resolved(result["trace"]["effective"])
-    result.update(installed=True, revision=revision(state), default=routing["default"],
+    lists = {item["id"]: item for item in state.get("lists", [])}
+    result.update(installed=True, countries=state.get("country_codes", []), catalog=[dict(id=k, name=list_title(v), kind=v["kind"]) for k,v in lists.items()],
+                  shared=[dict(rule_view(r, lists), lists=r["lists"]) for r in routing["rules"]], revision=revision(state), default=routing["default"],
                   clients=[dict(id=client_id(c), current=c["public_key"] == req.get("peer"),
                                 inherits_rules=c["policy"].get("rules_mode") != "custom", name=c.get("name") or c.get("ip"),
                                 ip=c.get("ip"), path=c["policy"]["outbound"], effective=resolved(c["effective"]))
@@ -374,7 +460,7 @@ def manage(req, call):
                               effective=resolved(u.get("effective"))) for u in state["upstreams"]],
                   legacy_rules=any(r.get("enabled", True) for r in routing["rules"]),
                   personal=device_rules(state, client_id(own), call, ["direct","block"] +
-                                        ["up:" + u["id"] for u in state["upstreams"]]) if own else None)
+                                        ["up:" + u["id"] for u in state["upstreams"]], owner=True) if own else None)
     return result
 
 

@@ -114,6 +114,18 @@ fn subscription_menu_and_scoped_ping_at_minimum_width() {
             assert_eq!(rates, 2);
         }
         d.home.demo = None;
+        // Open details before exercising the quick picker and table toolbar.
+        click(&ctx, &mut d, pos2(350., 410.));
+        assert!(d.home.details_open);
+        for _ in 0..28 {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(700., 520.))),
+                    ..Default::default()
+                },
+                |ctx| d.paint(ctx),
+            );
+        }
         click(&ctx, &mut d, pos2(550., 251.));
         let draw = |d: &mut Desktop| {
             ctx.run(

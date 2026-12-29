@@ -99,6 +99,7 @@ fn switch_dialog(ctx: &egui::Context, title: &str, from: &str, to: &str) -> Opti
 #[derive(Default)]
 pub(super) struct Home {
     ping_sort: i8,
+    details_open: bool,
     traffic: traffic::Meter,
     pub(super) enabled: bool,
     pub(super) visible: bool,
@@ -489,11 +490,18 @@ impl Desktop {
             (self.client.tunnel.is_some() && !ready) || matches!(demo, Some(Demo::Connecting(_)));
         let active = animated_flag(ui, ui.id().with("home-online"), ready, 0.28);
         let hue = mix(accent(), mint(), active);
-        let radius = if has_nodes {
-            (rect.height() * 0.09).clamp(48., 66.)
-        } else {
-            (rect.height() * 0.13).clamp(73., 88.)
-        };
+        let progress = animated_flag(
+            ui,
+            ui.id().with("subscription-expansion"),
+            has_nodes && self.home.details_open,
+            0.36,
+        );
+        let details = progress * progress * (3. - 2. * progress);
+        let small_radius = (rect.height() * 0.09).clamp(48., 66.);
+        let radius = egui::lerp(
+            (rect.height() * 0.13).clamp(73., 88.)..=small_radius,
+            details,
+        );
         let welcome =
             matches!(route, Route::Empty) && demo.is_none() && !busy && !ready && !pending;
         let mut center = rect.center();
@@ -502,15 +510,21 @@ impl Desktop {
             p.rect_filled(rect, 0, card());
         }
         if has_nodes {
-            // Leave room under the header for the connection status and power ring.
-            center.y = rect.top() + (rect.height() * 0.26).clamp(radius + 108., 190.);
+            let expanded_y = rect.top() + (rect.height() * 0.26).clamp(small_radius + 104., 190.);
+            center.y = egui::lerp((center.y - 24.)..=expanded_y, details);
         }
         let scene =
             Rect::from_center_size(center, vec2(rect.width(), 2. * (center.y - rect.top())));
         if welcome {
             scenery(&p, scene, 0, time, 55., hue, active);
         } else {
-            scenery(&p, scene, self.appearance.scene, time, radius, hue, active);
+            // Landscape bounds belong to the window. Radial effects follow the power button.
+            let bounds = if (6..=8).contains(&self.appearance.scene) {
+                rect
+            } else {
+                scene
+            };
+            scenery(&p, bounds, self.appearance.scene, time, radius, hue, active);
         }
         let top = rect.left_top() + vec2(24., 31.);
         let logo = Rect::from_min_size(top - vec2(0., 18.), vec2(36., 36.));
@@ -736,6 +750,7 @@ impl Desktop {
                         enabled: enabled && demo.is_none(),
                     },
                     i,
+                    details,
                 );
             }
             self.quick_profiles(

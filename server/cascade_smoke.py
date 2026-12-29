@@ -1,5 +1,6 @@
 """Run in an isolated Linux container with upstream AWG-Router on PYTHONPATH."""
 import os
+from urllib.parse import quote
 import threading
 import time
 import tempfile
@@ -96,6 +97,12 @@ try:
     key=data["clients"][0]["id"]
     execute("client",client=key,path="up:"+uid)
     assert data["clients"][0]["path"]=="up:"+uid
+    execute("edit_exit",id=uid,name="Changed",path="direct",config=UPSTREAM.replace("198.51.100.1:", "198.51.100.2:"))
+    edited=next(u for u in data["exits"] if u["id"]==uid)
+    assert edited["name"]=="Changed" and "198.51.100.2:" in edited["endpoint"]
+    assert edited["fallback"]=="direct" and data["clients"][0]["path"]=="up:"+uid
+    execute("edit_exit",id=uid,name="Test 1",path="block")
+    assert "198.51.100.2:" in next(u for u in data["exits"] if u["id"]==uid)["endpoint"]
     execute("trace",client=key,address="192.0.2.1")
     execute("client",client=key,path="inherit")
     execute("probe_all")
@@ -133,18 +140,68 @@ try:
     call("PUT","routing",legacy)
     execute("read",peer=peer)
     assert data["legacy_rules"] and not data["personal"]
+    assert data["shared"][-1]["name"] == "Old" and data["shared"][-1]["enabled"]
     other = {c["public_key"]:c["policy"] for c in call("GET","state")["clients"] if c["public_key"]!=peer}
     execute("rule",peer=peer,kind="manual",source="192.0.2.0/24",path="direct")
     rid=data["personal"][-1]["id"]
     execute("toggle",peer=peer,id=rid)
     assert not data["personal"][-1]["enabled"]
     execute("disable_shared",peer=peer)
+    assert not data["shared"][-1]["enabled"]
     assert not data["legacy_rules"] and data["personal"][-1]["id"]==rid
     execute("delete",peer=peer,id=rid)
     assert data["personal"]==[] and not data["clients"][0]["inherits_rules"]
     assert other=={c["public_key"]:c["policy"] for c in call("GET","state")["clients"] if c["public_key"]!=peer}
     execute("rule",peer=peer,kind="domains",source="example.org",path="block")
     assert data["personal"][0]["path"]=="block"
+    def own_policy():
+        return next(c["policy"] for c in call("GET","state")["clients"] if c["public_key"] == peer)
+    policy = own_policy()
+    local = policy["rules"][0]
+    policy["rules"].insert(0, dict(lists=[lid, local["lists"][0]], outbound="direct",
+                                   comment="Panel", enabled=False, rate_down=7))
+    endpoint = "clients/" + quote(peer, safe="")
+    call("PUT", endpoint, policy)
+    try:
+        execute("delete", peer=peer, id=local["id"])
+    except ValueError as exc:
+        assert str(exc) == "stale"
+    else:
+        raise AssertionError("stale rule edit accepted")
+    execute("read", peer=peer)
+    external, existing = data["personal"]
+    assert external["external"] and not existing["external"] and not external["enabled"]
+    assert external["name"] == "Old, example.org", external
+    original = own_policy()["rules"][0]
+    execute("toggle",peer=peer,id=external["id"])
+    assert own_policy()["rules"][0] == dict(original,enabled=True)
+    execute("rule",peer=peer,kind="domains",source="new.example.org",path="direct")
+    assert own_policy()["rules"][0] == dict(original,enabled=True)
+    execute("delete",peer=peer,id=external["id"])
+    assert own_policy()["rules"][0] == local
+    assert any(v["id"] == lid for v in call("GET","state")["lists"])
+    print("PASS panel sync, mixed sources, stale revision, limits, shared lists")
+    before_clients = call("GET","state")["clients"]
+    before = [c["policy"] for c in before_clients]
+    execute("shared_add", kind="domains",source="test.example.net",path="up:"+uid)
+    added = data["shared"][-1]
+    execute("shared_move",id=added["id"],step=-1)
+    assert data["shared"][-2]["id"] == added["id"]
+    execute("shared_toggle",id=added["id"])
+    assert not data["shared"][-2]["enabled"]
+    execute("shared_edit",id=added["id"],lists=[lid],path="block")
+    assert data["shared"][-2]["name"]=="Old" and not data["shared"][-2]["enabled"]
+    execute("shared_edit",id=added["id"],kind="manual",source="192.0.2.1/24",path="direct")
+    assert data["shared"][-2]["name"]=="192.0.2.0/24"
+    execute("shared_edit",id=added["id"],kind="country",source="RU",path="direct")
+    assert data["shared"][-2]["name"]=="RU"
+    execute("shared_default",path="up:"+uid)
+    assert data["default"]=="up:"+uid
+    execute("shared_default",path="direct")
+    execute("shared_delete",id=added["id"])
+    assert not any(rule["id"]==added["id"] for rule in data["shared"])
+    assert before == [c["policy"] for c in call("GET","state")["clients"]]
+    print("PASS shared rules CRUD, priority, default, client isolation")
     execute("remove",id=uid)
     assert not any(u["id"]==uid for u in data["exits"])
 finally:

@@ -138,6 +138,7 @@ pub(super) fn latency_color(delay: Option<crate::vless::Measurement>) -> Color32
 
 pub(super) fn latency_label(delay: Option<crate::vless::Measurement>) -> String {
     match delay {
+        Some(crate::vless::Measurement::Tcp(ms)) => format!("TCP {ms} {}", tr("мс")),
         Some(m) => format!("≈{} {}", m.estimated_ms(), tr("мс")),
         None => tr("Нет ответа").to_owned(),
     }
@@ -145,12 +146,26 @@ pub(super) fn latency_label(delay: Option<crate::vless::Measurement>) -> String 
 
 pub(super) fn node_hint(
     node: &crate::vless::Node,
-    delay: Option<crate::vless::Measurement>,
+    delay: Option<Option<crate::vless::Measurement>>,
 ) -> String {
     let mut hint = format!("{}\n{}", node.name, node.endpoint);
-    if let Some(m) = delay {
+    if delay == Some(None) {
+        hint.push('\n');
+        hint.push_str(home::local(
+            "Не удалось получить HTTP 204 через VLESS ни от Cloudflare, ни от Google.",
+            "Neither Cloudflare nor Google returned HTTP 204 through VLESS.",
+        ));
+    }
+    if let Some(Some(crate::vless::Measurement::Tcp(_))) = delay {
+        hint.push('\n');
+        hint.push_str(home::local(
+            "Ответил порт сервера. Работа VLESS не подтверждена.",
+            "Server port responded. VLESS is unverified.",
+        ));
+    }
+    if let Some(Some(crate::vless::Measurement::Https(ms))) = delay {
         let label = home::local("Полное время HTTPS-запроса", "Full HTTPS request time");
-        hint.push_str(&format!("\n{label}: {} {}", m.https_ms, tr("мс")));
+        hint.push_str(&format!("\n{label}: {} {}", ms, tr("мс")));
     }
     hint
 }

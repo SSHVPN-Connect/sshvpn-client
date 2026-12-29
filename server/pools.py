@@ -91,7 +91,7 @@ def guest(data, call, payload):
         current = guest_device(state, device)
 
     selected = next((key for key in ids if "up:" + key == current["path"]), None)
-    return dict(guest=True, exits=allowed, revision=state["revision"],
+    return dict(guest=True, direct=current["effective"] == "direct", exits=allowed, revision=state["revision"],
                 legacy_rules=state["legacy_rules"] and current["inherits_rules"],
                 personal=personal(data, call, state, ids),
                 changed=editing, current=selected)
@@ -140,7 +140,7 @@ def pools(req, call, answer, login):
         require(existing or not requested or old, "stale")
         require(req.get("version") == old.get("version"), "stale")
         allowed = list(dict.fromkeys(req["allowed"]))
-        require(allowed and set(allowed) <= {e["id"] for e in answer["exits"]}, "stale")
+        require(set(allowed) <= {e["id"] for e in answer["exits"]}, "stale")
         device = device or old.get("device")
         if device:
             name = next((c["name"] for c in answer["clients"] if c["id"] == device), None)
@@ -165,12 +165,15 @@ def pools(req, call, answer, login):
         if data.get("device"):
             current = next((c for c in answer["clients"] if c["id"] == data["device"]), None)
             require(current, "sync")
-            outbound = current["path"] if current["path"] in ["up:" + k for k in allowed] else "up:" + allowed[0]
+            paths = ["up:" + key for key in allowed]
+            outbound = "direct"
+            if paths:
+                outbound = current["path"] if current["path"] in paths else paths[0]
             if personal(data, call, answer, allowed, outbound=outbound):
                 answer.update(manage(dict(data["target"], op="read"), call))
             elif current["path"] != outbound:
                 answer.update(manage(dict(data["target"], op="client", revision=answer["revision"],
-                                          client=data["device"], path="up:" + allowed[0]), call))
+                                          client=data["device"], path=outbound), call))
         atomic(ROOT / (ident + ".json"), json.dumps(data))
         records[ident] = data
         answer["selected_pool"] = ident
