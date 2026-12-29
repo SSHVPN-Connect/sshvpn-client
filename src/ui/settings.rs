@@ -85,7 +85,7 @@ const SCENES: [(&str, &str); 9] = [
     ("Горы", "Peaks"),
 ];
 
-fn label(ru: &'static str, en: &'static str) -> &'static str {
+pub(super) fn label(ru: &'static str, en: &'static str) -> &'static str {
     if ENGLISH.get() {
         en
     } else {
@@ -265,6 +265,8 @@ impl Desktop {
                 }
             });
         }
+        #[cfg(windows)]
+        self.protection_settings(ui);
         if previous != self.appearance.idle_return
             || light != self.appearance.light
             || scene != self.appearance.scene

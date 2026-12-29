@@ -29,6 +29,8 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
+pub(crate) mod guard;
+
 const SERVICE: &str = "SshTunnelNetwork";
 const PIPE: &str = r"\\.\pipe\SshTunnelNetwork-v2";
 const MAX_REQUEST: usize = 512 * 1024;
@@ -205,37 +207,7 @@ impl Channel {
         request: &ServiceRequest,
         cancelled: &AtomicBool,
     ) -> Result<Self, String> {
-        let pid = service_pid().map_err(|error| {
-            format!(
-                "Служба SSH Tunnel Network недоступна. Установите клиент через установщик. {error}"
-            )
-        })?;
-        let deadline = Instant::now() + Duration::from_secs(8);
-        let file = loop {
-            // Explicit rights exclude FILE_CREATE_PIPE_INSTANCE. The server cannot impersonate the client.
-            match OpenOptions::new()
-                .access_mode(CLIENT_ACCESS)
-                .security_qos_flags(SECURITY_SQOS_PRESENT)
-                .open(PIPE)
-            {
-                Ok(file) => break file,
-                Err(error)
-                    if matches!(error.raw_os_error(), Some(2 | 231))
-                        && Instant::now() < deadline
-                        && !cancelled.load(Ordering::Acquire) =>
-                {
-                    std::thread::sleep(Duration::from_millis(25));
-                }
-                Err(error) => return Err(error.to_string()),
-            }
-        };
-        let mut channel = Self { file };
-        let mut actual_pid = 0;
-        if unsafe { GetNamedPipeServerProcessId(channel.handle(), &mut actual_pid) } == 0
-            || pid != actual_pid
-        {
-            return Err("Не удалось подтвердить подлинность службы SSH Tunnel Network.".into());
-        }
+        let mut channel = Self::open(PIPE, cancelled, Duration::from_secs(8))?;
         let payload = serde_json::to_vec(request).map_err(|error| error.to_string())?;
         if payload.len() > MAX_REQUEST {
             return Err("Слишком большой список маршрутов VPN.".into());
@@ -261,6 +233,41 @@ impl Channel {
             return Err(
                 String::from_utf8_lossy(status.strip_prefix(&[0]).unwrap_or(&status)).into_owned(),
             );
+        }
+        Ok(channel)
+    }
+
+    fn open(pipe: &str, cancelled: &AtomicBool, timeout: Duration) -> Result<Self, String> {
+        let pid = service_pid().map_err(|error| {
+            format!(
+                "Служба SSH Tunnel Network недоступна. Установите клиент через установщик. {error}"
+            )
+        })?;
+        let deadline = Instant::now() + timeout;
+        let file = loop {
+            // Explicit rights exclude FILE_CREATE_PIPE_INSTANCE. The server cannot impersonate the client.
+            match OpenOptions::new()
+                .access_mode(CLIENT_ACCESS)
+                .security_qos_flags(SECURITY_SQOS_PRESENT)
+                .open(pipe)
+            {
+                Ok(file) => break file,
+                Err(error)
+                    if matches!(error.raw_os_error(), Some(2 | 231))
+                        && Instant::now() < deadline
+                        && !cancelled.load(Ordering::Acquire) =>
+                {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        };
+        let channel = Self { file };
+        let mut actual_pid = 0;
+        if unsafe { GetNamedPipeServerProcessId(channel.handle(), &mut actual_pid) } == 0
+            || pid != actual_pid
+        {
+            return Err("Не удалось подтвердить подлинность службы SSH Tunnel Network.".into());
         }
         Ok(channel)
     }
@@ -591,13 +598,8 @@ fn serve_connection(channel: &mut Channel, driver: &wintun::Wintun, adapters: &A
         let relay = channel
             .send(b"ok")
             .and_then(|()| pump(channel, &network, client_session));
+        adapters.clear();
         let cleanup = network.stop(adapters, log);
-        if let Some(id) = request.id {
-            let _ = log.step("release_adapter", || {
-                drop(adapters.remove(id));
-                Ok::<_, String>(())
-            });
-        }
         relay.map_err(|error| error.to_string()).and(cleanup)
     })();
     let status = match &result {
@@ -821,11 +823,31 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
         if let Some(path) = &startup_log {
             let _ = std::fs::remove_file(path);
         }
+        guard::start_listener().map_err(|e| (ERROR_GEN_FAILURE, e.to_string()))?;
         report(handle, SERVICE_RUNNING, 0);
+        // A protected client may reconnect before Windows has finished removing
+        // its Wintun device. Keep just its last clean adapter while the guard lives.
+        let mut adapters = AdapterCache::default();
+        let mut cached_for = 0;
         while !STOP.load(Ordering::Acquire) {
+            if cached_for != 0 && cached_for != guard::owner() {
+                adapters = AdapterCache::default();
+                cached_for = 0;
+            }
             if channel.accept() {
-                // The service outlives profiles and cannot observe their deletion.
-                serve_connection(&mut channel, &driver, &AdapterCache::default());
+                let mut pid = 0;
+                if unsafe { GetNamedPipeClientProcessId(channel.handle(), &mut pid) } == 0
+                    || pid != cached_for
+                {
+                    adapters = AdapterCache::default();
+                }
+                serve_connection(&mut channel, &driver, &adapters);
+                if pid != 0 && guard::owner() == pid {
+                    cached_for = pid;
+                } else {
+                    adapters = AdapterCache::default();
+                    cached_for = 0;
+                }
                 unsafe { DisconnectNamedPipe(channel.handle()) };
             } else {
                 std::thread::sleep(Duration::from_millis(25));
