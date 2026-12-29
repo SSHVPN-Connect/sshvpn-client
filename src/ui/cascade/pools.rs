@@ -154,6 +154,24 @@ fn guest(profile: SavedProfile, payload: Value) -> Result<Value, String> {
     Ok(result)
 }
 
+pub(super) fn rule_title(rule: &Value, paths: &[(String, String)]) -> String {
+    let group = rows(&rule["balance"]);
+    let target = if group.is_empty() {
+        label(paths, s(&rule["path"])).to_owned()
+    } else {
+        group
+            .iter()
+            .map(|key| label(paths, s(key)))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    };
+    let name = match s(&rule["name"]) {
+        "RU" if rows(&rule["countries"]).iter().any(|v| v == "RU") => l("Россия", "Russia"),
+        name => name,
+    };
+    format!("{name} → {target}")
+}
+
 impl Editor {
     fn changed(&self, p: &Value) -> bool {
         let old = rows(&p["allowed"]);
@@ -439,12 +457,14 @@ impl Editor {
             );
         });
         ui.add_space(3.);
-        if exits.is_empty() {
-            ui.label(l(
-                "Добавьте сервер во вкладке «Выходы».",
-                "Add a server on the Exits tab.",
-            ));
-            return None;
+        if self.allowed.is_empty() {
+            field_label(
+                ui,
+                l(
+                    "Без выходов — через первый сервер",
+                    "No exits — entry server only",
+                ),
+            );
         }
         let visible = filter_exits(ui, exits, &mut self.exit_search);
         if exits.len() > 5 && !visible.is_empty() {
@@ -485,14 +505,17 @@ impl Editor {
             },
         );
         let dirty = selected.is_none_or(|p| self.changed(p));
+        let reset =
+            issued && self.allowed.is_empty() && selected.is_some_and(|p| p["path"] != "direct");
         let mut action = None;
         ui.add_space(10.);
-        let enabled =
-            !self.allowed.is_empty() && !self.name.trim().is_empty() && (dirty || !issued);
-        if issued && !dirty {
+        let enabled = !self.name.trim().is_empty() && (dirty || reset || !issued);
+        if issued && !dirty && !reset {
             return None;
         }
-        let label = if issued {
+        let label = if reset {
+            l("Через первый", "Use entry")
+        } else if issued {
             l("Сохранить", "Save")
         } else {
             l("Выдать доступ", "Grant access")
@@ -507,9 +530,13 @@ impl Editor {
                     "op":"pool","name":self.name.trim(),"id":self.selected,
                     "version":selected.map(|p|&p["version"]),"allowed":self.allowed
                 });
-                if let Some(p) = selected.filter(|_| issued && dirty) {
+                if let Some(p) = selected.filter(|_| issued) {
                     let path = s(&p["path"]).strip_prefix("up:");
-                    if !self.allowed.iter().any(|id| Some(id.as_str()) == path) {
+                    if self.allowed.is_empty() {
+                        req["summary"] = json!(format!("{} · {}. {}", self.name, s(&p["ip"]), l(
+                            "Трафик пойдёт через первый сервер. Правила для исключённых выходов будут удалены.",
+                            "Traffic will use the entry server. Rules for removed exits will be deleted.")));
+                    } else if !self.allowed.iter().any(|id| Some(id.as_str()) == path) {
                         let name = exits
                             .iter()
                             .find(|e| e["id"] == self.allowed[0])
@@ -899,58 +926,18 @@ impl Panel {
                 ),
             );
         }
-        if self.state["legacy_rules"] == true {
-            if guest {
-                field_label(
-                    ui,
-                    l(
-                        "На сервере ещё действуют старые правила. Обратитесь к владельцу.",
-                        "Legacy rules are active. Contact the owner.",
-                    ),
-                );
-            } else {
-                field_label(
-                    ui,
-                    l(
-                        "На сервере остались общие правила.",
-                        "The server still has shared rules.",
-                    ),
-                );
-                right_actions(ui, |ui| {
-                    if compact_pill(
-                        ui,
-                        l("Отключить общие правила", "Disable shared rules"),
-                        222.,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        edit = Some(
-                            json!({"op":"disable_shared","summary":l("Устройства без личных правил будут использовать свой основной маршрут. Старые блокировки по адресам перестанут действовать. Личные правила сохранятся.","Devices without personal rules will use their default route. Old destination blocks will stop applying. Personal rules will be preserved.")}),
-                        );
-                    }
-                });
-            }
+        if guest && self.state["legacy_rules"] == true {
+            field_label(ui, l("Действуют правила владельца.", "Owner rules apply."));
         }
         let mut paths = choices(&self.state);
         paths[1].1 = l("Блокировать адрес", "Block destination").into();
-        for rule in rules {
-            ui.push_id(s(&rule["id"]), |ui| {
-                let title = format!("{} → {}", s(&rule["name"]), label(&paths, s(&rule["path"])));
-                let mut enabled = rule["enabled"] == true;
-                action_row(ui, |ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if exit_action(ui, "Удалить", true).clicked() {
-                            edit = Some(json!({"op":"delete","id":rule["id"]}));
-                        }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            if toggle(ui, &title, &mut enabled) {
-                                edit = Some(json!({"op":"toggle","id":rule["id"]}));
-                            }
-                        });
-                    });
-                });
-            });
+        if let Some(req) = super::rules::rule_rows(ui, rules, &paths, false) {
+            edit = Some(req);
+        }
+        if !guest {
+            if let Some(req) = self.shared_rules(ui) {
+                edit = Some(req);
+            }
         }
         edit
     }
@@ -982,10 +969,17 @@ impl Panel {
             let current = s(&self.state["current"]);
             match rows(&self.state["exits"]) {
                 [] => {
-                    ui.label(l(
-                        "Нет доступных серверов. Обратитесь к владельцу.",
-                        "No servers available. Contact the owner.",
-                    ));
+                    ui.label(if self.state["direct"] == true {
+                        l(
+                            "Трафик идёт через первый сервер.",
+                            "Traffic uses the entry server.",
+                        )
+                    } else {
+                        l(
+                            "Нет доступных серверов. Обратитесь к владельцу.",
+                            "No servers available. Contact the owner.",
+                        )
+                    });
                 }
                 [only] => {
                     ui.heading(s(&only["name"]));

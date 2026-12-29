@@ -4,6 +4,7 @@ use crate::SavedProfile;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 
+mod exits;
 mod pools;
 mod rules;
 const SCRIPT: &str = concat!(
@@ -86,6 +87,7 @@ pub(super) struct Panel {
     exit: usize,
     add_exit: bool,
     add_rule: bool,
+    shared_editor: Option<rules::SharedDraft>,
     exit_search: String,
 
     client_id: String,
@@ -95,7 +97,7 @@ pub(super) struct Panel {
 
     address: String,
     source: String,
-    fallback: Option<(String, usize)>,
+    exit_editor: Option<exits::Editor>,
     failed: bool,
     section: usize,
     peer: String,
@@ -264,26 +266,6 @@ fn diagram(ui: &mut Ui, source: &str, host: &str, out: &str, hops: usize) {
     }
 }
 
-fn toggle(ui: &mut Ui, title: &str, value: &mut bool) -> bool {
-    rounded(rail(), 10, 10)
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), 24.),
-                Layout::right_to_left(Align::Center),
-                |ui| {
-                    let changed = setting_switch(ui, title, value);
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.add(egui::Label::new(title).wrap());
-                    });
-                    changed
-                },
-            )
-            .inner
-        })
-        .inner
-}
-
 impl Panel {
     fn start(&mut self, owner: &SavedProfile, mut req: Value, exit: Option<Exit>) {
         let owner = owner.clone();
@@ -395,9 +377,10 @@ impl Panel {
                     }
                 }
                 self.state = state;
-                self.fallback = None;
+                self.exit_editor = None;
                 self.add_exit = false;
                 self.add_rule = false;
+                self.shared_editor = None;
                 self.source.clear();
                 self.rule_path = 0;
                 client.report(Ok(()), Some(l("Каскад обновлён.", "Cascade refreshed.")));
@@ -549,6 +532,10 @@ impl Panel {
                 "pool" => l("Сменить сервер клиента?", "Switch client server?"),
                 "issue_pool" => l("Создать конфигурацию?", "Create configuration?"),
                 "assign" => l("Изменить маршруты?", "Change routes?"),
+                "shared_delete" => l("Удалить общее правило?", "Delete shared rule?"),
+                "shared_edit" => l("Изменить общее правило?", "Edit shared rule?"),
+                "shared_default" => l("Изменить выход по умолчанию?", "Change default exit?"),
+                "delete" => l("Удалить правило AWG-Router?", "Delete AWG-Router rule?"),
                 "remove" => l("Удаление сервера выхода", "Remove exit server"),
                 "add" => l("Новый сервер выхода", "Add exit server"),
                 "disable_shared" => l("Отключить общие правила?", "Disable shared rules?"),
@@ -563,7 +550,7 @@ impl Panel {
 
             ui.add_space(6.);
             right_actions(ui, |ui| {
-                let confirm = if req["op"] == "remove" {
+                let confirm = if matches!(s(&req["op"]), "remove" | "delete" | "shared_delete") {
                     danger_pill(ui, "Удалить")
                 } else if req["path"] == "block" {
                     danger_action(ui, l("Заблокировать", "Block"), 158.)
@@ -646,14 +633,18 @@ impl Panel {
                 &[
                     (0, l("Доступ", "Access"), 76.),
                     (1, l("Выходы", "Exits"), 92.),
-                    (2, l("Мои правила", "My rules"), 116.),
+                    (2, l("Правила", "Rules"), 96.),
                     (3, l("Проверка", "Test"), 94.),
                 ],
             ) {
                 self.add_exit = false;
                 self.add_rule = false;
+                self.shared_editor = None;
+                if section == 2 && self.section != section && !busy {
+                    action = Some(json!({"op":"read"}));
+                }
                 self.section = section;
-                self.fallback = None;
+                self.exit_editor = None;
             }
             divider(ui);
         }
@@ -662,6 +653,13 @@ impl Panel {
                 action = Some(request);
             }
         });
+        if ready && self.section == 1 && !busy {
+            if let Some((req, replacement)) = self.exit_dialog(ui.ctx(), &servers) {
+                self.probes[s(&req["id"])] = Value::Null;
+                self.start(owner, req, replacement);
+                return;
+            }
+        }
         if ready && self.section == 2 && self.add_rule && !busy {
             action = self.rule_dialog(ui.ctx());
         }
@@ -692,17 +690,95 @@ impl Panel {
                 field_label(ui, l("Нет устройств для проверки.", "No devices to test."));
                 return None;
             }
-            let sources: Vec<_> = clients
-                .iter()
-                .map(|c| format!("{} · {}", s(&c["name"]), s(&c["ip"])))
-                .collect();
             let mut selected = clients
                 .iter()
                 .position(|c| c["id"] == self.client_id)
                 .or_else(|| clients.iter().position(|c| c["current"] == true))
                 .unwrap_or(0);
-            field_label(ui, l("Устройство", "Device"));
-            dropdown::list_picker(ui, "source", &sources, &mut selected);
+            field_label(ui, l("Текущие маршруты устройств", "Current device routes"));
+            ui.scope(|ui| {
+                pools::reserve_scroll(ui);
+                egui::ScrollArea::vertical()
+                    .id_salt("device_routes")
+                    .max_height(190.)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (i, c) in clients.iter().enumerate() {
+                            let path = s(&c["effective"]);
+                            let route = match path {
+                                "block" => l("Заблокировано", "Blocked"),
+                                "direct" => l("Первый сервер", "Entry server"),
+                                _ => label(&paths, path),
+                            };
+                            let (rect, response) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 48.),
+                                egui::Sense::click(),
+                            );
+                            if response.clicked() {
+                                selected = i;
+                            }
+                            let active = selected == i;
+                            let painter = ui.painter();
+                            painter.rect_filled(
+                                rect,
+                                8.,
+                                if active || response.hovered() {
+                                    ui.visuals().widgets.hovered.bg_fill
+                                } else {
+                                    rail()
+                                },
+                            );
+                            let middle = rect.left() + rect.width() * 0.52;
+                            let left = painter.with_clip_rect(egui::Rect::from_min_max(
+                                rect.min,
+                                egui::pos2(middle - 5., rect.bottom()),
+                            ));
+                            for (y, text, size, color) in [
+                                (14., s(&c["name"]), 14., ui.visuals().text_color()),
+                                (33., s(&c["ip"]), 12., muted()),
+                            ] {
+                                left.text(
+                                    egui::pos2(rect.left() + 12., rect.top() + y),
+                                    egui::Align2::LEFT_CENTER,
+                                    text,
+                                    egui::FontId::proportional(size),
+                                    color,
+                                );
+                            }
+                            let right = painter.with_clip_rect(egui::Rect::from_min_max(
+                                egui::pos2(middle, rect.top()),
+                                rect.max,
+                            ));
+                            right.text(
+                                egui::pos2(rect.right() - 12., rect.center().y),
+                                egui::Align2::RIGHT_CENTER,
+                                route,
+                                egui::FontId::proportional(14.),
+                                if path == "block" {
+                                    error_color()
+                                } else {
+                                    ui.visuals().text_color()
+                                },
+                            );
+                            if active {
+                                painter.rect_filled(
+                                    egui::Rect::from_min_size(
+                                        rect.min + vec2(0., 8.),
+                                        vec2(3., 32.),
+                                    ),
+                                    2.,
+                                    ui.visuals().selection.stroke.color,
+                                );
+                            }
+                            response.on_hover_text(format!(
+                                "{} · {} → {}",
+                                s(&c["name"]),
+                                self.host,
+                                route
+                            ));
+                        }
+                    });
+            });
             device = clients.get(selected);
             self.client_id = s(&clients[selected]["id"]).to_owned();
         }
@@ -727,10 +803,7 @@ impl Panel {
             } else {
                 device.map_or(&state["effective"], |c| &c["effective"])
             };
-            let balanced = !trace && device.is_none() && state["balance"] == true;
-            let out = if balanced {
-                l("Разные серверы", "Multiple exits")
-            } else if path == "direct" {
+            let out = if path == "direct" {
                 &self.host
             } else if path == "block" {
                 l("Нет доступа", "Blocked")
@@ -739,20 +812,12 @@ impl Panel {
             };
 
             diagram(ui, device.map_or("", |c| s(&c["name"])), &self.host, out, 0);
-            if path == "block" && !balanced && !trace {
+            if path == "block" && !trace {
                 ui.colored_label(
                     error_color(),
                     l(
                         "Выход заблокирован. Исключения могут разрешать отдельные адреса.",
                         "Internet blocked. Exceptions may allow specific destinations.",
-                    ),
-                );
-            } else if balanced {
-                field_label(
-                    ui,
-                    l(
-                        "Выход выбирается для каждого устройства.",
-                        "Each device gets its own exit.",
                     ),
                 );
             }
@@ -888,12 +953,8 @@ impl Panel {
                                 if exit_action(ui,"Удалить",true).clicked(){
                                     action=Some(json!({"op":"remove","id":id,"summary":format!("{} «{}»? {}",l("Убрать сервер","Remove server"),s(&u["name"]),l("Пользователь AWG останется на сервере.","The AWG peer will remain on the server."))}));
                                 }
-                                if exit_action(ui,"Настройки",false).on_hover_text(l("Маршрут при сбое","Fallback route")).clicked(){
-                                    self.fallback=if self.fallback.as_ref().is_some_and(|(key,_)|key==id){None}else{
-                                        let own=format!("up:{id}");
-                                        let pos=paths.iter().filter(|(key,_)|key!=&own).position(|p|p.0==u["fallback"]).unwrap_or(1);
-                                        Some((id.into(),pos))
-                                    };
+                                if exit_action(ui,"Настройки",false).clicked(){
+                                    self.exit_editor = Some(exits::Editor::new(u));
                                 }
                                 if exit_action(ui,"Проверить",false).clicked(){action=Some(json!({"op":"probe","id":id}));}
                                 let show_status=ui.available_width()>276.; if show_status{status_light(ui,signal,text);}
@@ -918,24 +979,7 @@ impl Panel {
                                 ui.colored_label(mint(),detail);
                             }
                         }
-                        if let Some((_,index))=self.fallback.as_mut().filter(|(key,_)|key==id) {
-                            let own = format!("up:{id}");
-                            let options:Vec<_> = paths.iter().filter(|(key,_)|key != &own).collect();
-                            let labels:Vec<_> = options.iter().map(|p|p.1.clone()).collect();
-                            divider(ui);
-                            field_label(ui,l("Если сервер недоступен","If the server is unavailable"));
-                            dropdown::list_picker(ui,"fallback",&labels,index);
-                            let chosen = options[*index];
-                            if chosen.0=="block" {
-                                field_label(ui,l("При сбое трафик через этот выход будет заблокирован.","Traffic will be blocked if this exit fails."));
-                            }
-                            right_actions(ui,|ui|{
-                                if ui.add_enabled_ui(chosen.0!=u["fallback"],|ui|compact_pill(ui,"Сохранить",130.,true)).inner.clicked(){
-                                    action=Some(json!({"op":"fallback","id":id,"path":chosen.0,"summary":format!("{} · {} → {}",s(&u["name"]),l("При сбое","On failure"),chosen.1)}));
-                                }
-                                if compact_pill(ui,"Отмена",106.,false).clicked() { self.fallback=None; }
-                            });
-                        }
+
                     });
                 });
                 }

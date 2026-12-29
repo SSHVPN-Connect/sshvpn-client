@@ -1024,10 +1024,11 @@ impl Desktop {
                                     "Последний замер задержки"
                                 },
                                 &match delay {
-                                    Some(m) => format!(
+                                    Some(crate::vless::Measurement::Tcp(_)) => latency_label(*delay),
+                                    Some(crate::vless::Measurement::Https(ms)) => format!(
                                         "{} · HTTPS {} {}",
                                         latency_label(*delay),
-                                        m.https_ms,
+                                        ms,
                                         tr("мс")
                                     ),
                                     None => latency_label(None),

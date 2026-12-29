@@ -14,7 +14,7 @@ impl Desktop {
         }
     }
 
-    pub(super) fn quick_nodes(&mut self, ui: &mut Ui, picker: Picker, index: usize) {
+    pub(super) fn quick_nodes(&mut self, ui: &mut Ui, picker: Picker, index: usize, details: f32) {
         let profile = &self.client.profiles.entries[index];
         let Some(sub) = &profile.subscription else {
             return;
@@ -80,7 +80,7 @@ impl Desktop {
                             if dropdown::item(ui, &node.name, Some(&detail), n == sub.selected)
                                 .on_hover_text(node_hint(
                                     node,
-                                    self.latency.values.get(&key).copied().flatten(),
+                                    self.latency.values.get(&key).copied(),
                                 ))
                                 .clicked()
                             {
@@ -104,12 +104,23 @@ impl Desktop {
                 self.pick_home_node(index, n);
             }
         }
-        self.subscription_table(
-            ui,
-            index,
-            picker.point.y + 36.,
-            picker.enabled && !ui.memory(|m| m.any_popup_open()),
-        );
+        let top = picker.point.y + 36.;
+        let available = !ui.memory(|m| m.any_popup_open()) && self.home.confirm.is_none();
+        // Fade the trigger out before revealing the table in the same space.
+        let reveal = ((details - 0.12) / 0.88).clamp(0., 1.);
+        if reveal > 0. {
+            self.subscription_table(ui, index, top, picker.enabled && available, reveal);
+        } else {
+            let bounds =
+                Rect::from_center_size(pos2(ui.max_rect().center().x, top + 18.), vec2(222., 36.));
+            ui.scope(|ui| {
+                ui.multiply_opacity(1. - details / 0.12);
+                if details_button(ui, bounds, false) && available {
+                    self.home.details_open = true;
+                    ui.ctx().request_repaint();
+                }
+            });
+        }
     }
 
     fn quick_button(
@@ -332,4 +343,40 @@ impl Desktop {
             }
         }
     }
+}
+
+pub(super) fn details_button(ui: &mut Ui, bounds: Rect, open: bool) -> bool {
+    let mut bar = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("subscription-details")
+            .max_rect(bounds),
+    );
+    let label = if open {
+        local("Скрыть подробности", "Hide details")
+    } else {
+        local("Подробнее о подписке", "Subscription details")
+    };
+    let (r, response, hover) = control(&mut bar, bounds.size(), label);
+    let painter = bar.painter();
+    painter.rect(
+        r,
+        9,
+        mix(rail(), hover_color(), hover),
+        Stroke::new(1.0_f32, border()),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        r.center() - vec2(10., 0.),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(14.),
+        text_color(),
+    );
+    let c = r.right_center() - vec2(19., 0.);
+    let y = if open { -2. } else { 2. };
+    painter.add(egui::Shape::line(
+        vec![c + vec2(-4., -y), c + vec2(0., y), c + vec2(4., -y)],
+        Stroke::new(1.5_f32, muted()),
+    ));
+    response.clicked()
 }

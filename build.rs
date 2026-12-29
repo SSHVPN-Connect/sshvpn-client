@@ -30,6 +30,27 @@ fn main() {
     }
 
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
+    // Use the same bundled VLESS engines in local Windows builds as in the installer.
+    if env::var("PROFILE").as_deref() == Ok("debug")
+        && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
+    {
+        let debug = out
+            .ancestors()
+            .find(|p| p.ends_with("build"))
+            .and_then(|p| p.parent())
+            .expect("Cargo profile directory");
+        let cache = PathBuf::from(".rust-build/release-deps");
+        println!("cargo:rerun-if-changed=.rust-build/release-deps");
+        for name in ["sing-box.exe", "libcronet.dll", "xray.exe"] {
+            let source = cache.join(name);
+            if source.is_file() {
+                let dest = debug.join(name);
+                if std::fs::read(&source).ok() != std::fs::read(&dest).ok() {
+                    std::fs::copy(&source, &dest).expect("Copy debug VLESS dependency");
+                }
+            }
+        }
+    }
     let (mut compiler, resource) = match env::var("CARGO_CFG_TARGET_ENV").as_deref() {
         Ok("gnu") => {
             let resource = out.join("ssh-tunnel-icon.o");

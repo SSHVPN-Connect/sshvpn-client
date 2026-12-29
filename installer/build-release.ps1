@@ -26,9 +26,7 @@ $CargoTargetDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathF
 
 $dependencies = @('wintun.dll', 'WINTUN-LICENSE.txt', 'ssh-tunnel-awg.exe', 'AWG-LICENSES.txt')
 $appRouting = @('sing-box.exe', 'libcronet.dll', 'SING-BOX-LICENSE.txt')
-if ($appRouting | Where-Object { Test-Path -LiteralPath (Join-Path $DependencyDir $_) }) {
-    $dependencies += $appRouting
-}
+$dependencies += $appRouting
 foreach ($name in $dependencies) {
     if (!(Test-Path -LiteralPath (Join-Path $DependencyDir $name) -PathType Leaf)) {
         throw "Missing release dependency: $name (directory: $DependencyDir)"

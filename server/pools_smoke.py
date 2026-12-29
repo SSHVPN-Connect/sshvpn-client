@@ -55,6 +55,10 @@ try:
         assert str(exc) == "stale"
     else:
         raise AssertionError("duplicate binding")
+    reset = ns["main"](dict(args, id=saved_device["id"], version=saved_device["version"],
+                            allowed=[], revision=assigned["revision"]))
+    reset_client = next(c for c in reset["clients"] if c["id"] == second["device"])
+    assert reset_client["path"] == reset_client["effective"] == "direct", reset_client
     print("PASS existing devices, no duplicate peer, independent routes")
     def save(**params):
         answer=ns["main"](dict(args,**params))
@@ -105,6 +109,20 @@ try:
     print("PASS personal rules, denied exits, CIDR, removal and pool reduction")
     assert change(ids[1])=={"error":"denied"}
     assert change(ids[6])["current"]==ids[6]
+    assert rule(path="up:"+ids[6],kind="domains",source="empty.example")["personal"]
+    before = policies()
+    save(allowed=[])
+    empty = change(None)
+    assert "shared" not in empty and "catalog" not in empty
+    assert change(dict(op="shared_default",path="direct",revision=empty["revision"])) == {"error":"denied"}
+    assert empty["direct"] and empty["current"] is None and not empty["personal"] and not empty["exits"], empty
+    assert change(ids[6]) == {"error":"denied"}
+    after = policies()
+    assert after[peer]["outbound"] == "direct" and not after[peer]["rules"]
+    assert all(after[k] == v for k,v in before.items() if k != peer)
+    save(allowed=[ids[1]])
+    assert change(None)["current"] == ids[1]
+    print("PASS empty pool, direct route, isolated rules and reassign")
     print("PASS draft, restricted SSH, 5/10, reject, switch, revoke, extend")
 finally:
     srv.shutdown()
