@@ -519,17 +519,6 @@ fn https(link: &str, target: &str, timeout: &str) -> Option<u128> {
     super::response_ms(&out.stdout)
 }
 
-fn tcp_time(member: &Value) -> Option<u128> {
-    let dest = &member["settings"]["vnext"][0];
-    let port = u16::try_from(dest["port"].as_u64()?).ok()?;
-    super::tcp_time(dest["address"].as_str()?, port)
-}
-
-pub(super) fn fallback_time(link: &str) -> Option<u128> {
-    let (_, members) = unpack(link).ok()?;
-    members.iter().take(4).find_map(tcp_time)
-}
-
 // A fresh balancer has no observations yet. Probe group members directly,
 // with bounded parallelism and no change to the user's selected server.
 pub fn probe(link: &str, target: &str) -> Option<u128> {

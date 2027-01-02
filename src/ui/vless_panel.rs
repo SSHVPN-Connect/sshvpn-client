@@ -96,14 +96,12 @@ impl Desktop {
             );
         } else if compact_pill(ui, label, width, false)
             .on_hover_text(local(
-                "≈ — оценка через VLESS. TCP — ответ порта без подтверждения туннеля.",
-                "≈ estimated via VLESS. TCP only confirms port connectivity.",
+                "Только этот профиль. Пинг ≈ время HTTPS-запроса через узел ÷ 3,3.",
+                "This profile only. Estimated ping = HTTPS request time through the node ÷ 3.3.",
             ))
             .clicked()
         {
-            if let Err(error) = self.latency.start(profile) {
-                self.client.notices.push((error, true));
-            }
+            self.latency.start(profile);
         }
         if subscription
             && ui
@@ -191,7 +189,7 @@ impl Desktop {
                     );
                     let response = response.on_hover_text(node_hint(
                         node,
-                        self.latency.values.get(&(id, n)).copied(),
+                        self.latency.values.get(&(id, n)).copied().flatten(),
                     ));
                     if self.latency.active.contains(&(id, n)) {
                         egui::Spinner::new().color(accent()).paint_at(

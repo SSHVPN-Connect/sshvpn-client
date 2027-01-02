@@ -12,11 +12,9 @@ use super::*;
 use std::{net::TcpStream, time::Instant};
 #[test]
 fn proxied_get_estimates_ping_only_for_successful_checks() {
-    assert_eq!(Measurement::Tcp(230).estimated_ms(), 230);
-    assert_eq!(tcp_time("127.0.0.1", 443), None);
     for (response, expected) in [("204 0.330", 100), ("204 0.230", 70), ("204 0.001", 1)] {
         let https_ms = response_ms(response.as_bytes()).unwrap();
-        assert_eq!(Measurement::Https(https_ms).estimated_ms(), expected);
+        assert_eq!(Measurement { https_ms }.estimated_ms(), expected);
     }
     for bad in ["000 0.023", "200 0.1", "204 NaN", "204 -1", ""] {
         assert_eq!(response_ms(bad.as_bytes()), None);
@@ -33,8 +31,11 @@ fn progress_tracks_each_probe_separately() {
     tx.send(ProbeEvent::Started((1, 1))).unwrap();
     latency.poll();
     assert_eq!(latency.active.len(), 2);
-    tx.send(ProbeEvent::Done((1, 1), Some(Measurement::Https(230))))
-        .unwrap();
+    tx.send(ProbeEvent::Done(
+        (1, 1),
+        Some(Measurement { https_ms: 230 }),
+    ))
+    .unwrap();
     latency.poll();
     assert_eq!(latency.active.len(), 1);
     assert!(latency.active.contains(&(1, 0)));
@@ -273,10 +274,6 @@ fn probe_requires_authenticated_vless_and_http_204() {
                     conn.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
                     let mut data = [0; 512];
                     assert!(conn.read(&mut data).unwrap() > 0);
-                    if data.starts_with(b"GET /unavailable ") {
-                        write!(conn, "HTTP/1.1 503 Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").unwrap();
-                        continue;
-                    }
                     write!(
                         conn,
                         "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
@@ -313,14 +310,7 @@ fn probe_requires_authenticated_vless_and_http_204() {
         ..Default::default()
     };
     let mut latency = Latency::default();
-    latency
-        .start_with_engine(
-            &profile,
-            engine.to_owned(),
-            false,
-            vec![format!("http://127.0.0.1:{port}/unavailable"), target],
-        )
-        .unwrap();
+    latency.start_with_engine(&profile, Some(engine.to_owned()), target);
     let deadline = Instant::now() + Duration::from_secs(30);
     while latency.running() {
         assert!(Instant::now() < deadline);

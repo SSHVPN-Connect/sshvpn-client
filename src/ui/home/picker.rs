@@ -80,7 +80,7 @@ impl Desktop {
                             if dropdown::item(ui, &node.name, Some(&detail), n == sub.selected)
                                 .on_hover_text(node_hint(
                                     node,
-                                    self.latency.values.get(&key).copied(),
+                                    self.latency.values.get(&key).copied().flatten(),
                                 ))
                                 .clicked()
                             {

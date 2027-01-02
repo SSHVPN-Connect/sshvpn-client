@@ -576,51 +576,15 @@ pub fn probe_id(profile: &SavedProfile) -> u64 {
     hash.finish()
 }
 
-fn tcp_time(host: &str, port: u16) -> Option<u128> {
-    use std::net::{TcpStream, ToSocketAddrs};
-    use std::time::Instant;
-    let addr = (host, port).to_socket_addrs().ok()?.find(|a| {
-        let std::net::IpAddr::V4(ip) = a.ip() else {
-            return false;
-        };
-        !ip.is_private()
-            && !ip.is_documentation()
-            && !matches!(ip.octets(), [0 | 240..=255, ..] | [100, 64..=127, ..])
-            && !ip.is_loopback()
-            && !ip.is_link_local()
-            && !ip.is_multicast()
-            && !ip.is_unspecified()
-            && !ip.is_broadcast()
-            && !matches!(ip.octets(), [198, 18 | 19, _, _])
-    })?;
-    let start = Instant::now();
-    let _socket = TcpStream::connect_timeout(&addr, Duration::from_millis(1500)).ok()?;
-    Some(start.elapsed().as_millis().max(1))
-}
-
-fn fallback_time(link: &str) -> Option<u128> {
-    if link.starts_with('{') {
-        return xray::fallback_time(link);
-    }
-    let (_, out) = parse(link).ok()?;
-    tcp_time(
-        out["server"].as_str()?,
-        u16::try_from(out["server_port"].as_u64()?).ok()?,
-    )
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Measurement {
-    Https(u128),
-    Tcp(u128),
+pub struct Measurement {
+    pub https_ms: u128,
 }
 
 impl Measurement {
+    // INCY Ping estimates latency from a proxied GET. Keep the raw duration for diagnostics.
     pub fn estimated_ms(self) -> u128 {
-        match self {
-            Self::Https(ms) => ((ms * 10 + 16) / 33).max(1),
-            Self::Tcp(ms) => ms,
-        }
+        ((self.https_ms * 10 + 16) / 33).max(1)
     }
 }
 
@@ -645,110 +609,81 @@ impl Latency {
         self.running() && self.profile_id == Some(probe_id(profile))
     }
 
-    pub fn start(&mut self, profile: &SavedProfile) -> Result<(), String> {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let engine = exe.with_file_name(if cfg!(windows) {
-            "sing-box.exe"
-        } else {
-            "sing-box"
+    pub fn start(&mut self, profile: &SavedProfile) {
+        let engine = std::env::current_exe().ok().map(|p| {
+            p.with_file_name(if cfg!(windows) {
+                "sing-box.exe"
+            } else {
+                "sing-box"
+            })
         });
-        let xray = exe.with_file_name(if cfg!(windows) { "xray.exe" } else { "xray" });
         self.start_with_engine(
             profile,
             engine,
-            xray.is_file(),
-            vec![
-                "https://cp.cloudflare.com/generate_204".into(),
-                "https://connectivitycheck.gstatic.com/generate_204".into(),
-            ],
-        )
+            "https://cp.cloudflare.com/generate_204".into(),
+        );
     }
 
     fn start_with_engine(
         &mut self,
         p: &SavedProfile,
-        engine: std::path::PathBuf,
-        has_xray: bool,
-        targets: Vec<String>,
-    ) -> Result<(), String> {
+        engine: Option<std::path::PathBuf>,
+        target: String,
+    ) {
         if self.running() || p.mode != Mode::Vless {
-            return Ok(());
+            return;
         }
-        let id = probe_id(p);
-        self.profile_id = Some(id);
+        let mut items = Vec::new();
+        {
+            let id = probe_id(p);
+            self.profile_id = Some(id);
+            let secret = p
+                .encrypted_secret
+                .as_ref()
+                .and_then(|b| credentials::decrypt(b).ok());
+            let links = if p.subscription.is_some() {
+                secret
+                    .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+                    .unwrap_or_default()
+            } else {
+                secret.into_iter().collect()
+            };
+            for i in 0..p.subscription.as_ref().map_or(1, |s| s.nodes.len()) {
+                items.push(((id, i), links.get(i).cloned()));
+            }
+        }
+        let (tx, rx) = mpsc::channel();
         self.values.clear();
         self.active.clear();
-        self.total = p.subscription.as_ref().map_or(1, |s| s.nodes.len());
-        let secret =
-            credentials::decrypt(p.encrypted_secret.as_ref().ok_or(BAD)?).map_err(|_| BAD)?;
-        let links = if let Some(sub) = &p.subscription {
-            let links: Vec<String> = serde_json::from_str(&secret).map_err(|_| BAD)?;
-            if links.len() != sub.nodes.len() {
-                return Err(BAD.into());
-            }
-            links
-        } else {
-            vec![secret]
-        };
-        let has_sing = engine.is_file()
-            && (!cfg!(windows) || engine.with_file_name("libcronet.dll").is_file());
-        let mut missing = Vec::new();
-        if !has_sing && links.iter().any(|l| !l.starts_with('{')) {
-            missing.push("sing-box");
-        }
-        if !has_xray && links.iter().any(|l| l.starts_with('{')) {
-            missing.push("Xray");
-        }
-        let items: Vec<_> = links
-            .into_iter()
-            .enumerate()
-            .filter(|(_, l)| {
-                if l.starts_with('{') {
-                    has_xray
-                } else {
-                    has_sing
-                }
-            })
-            .map(|(i, link)| ((id, i), link))
-            .collect();
-        let (tx, rx) = mpsc::channel();
         self.total = items.len();
-        self.rx = (!items.is_empty()).then_some(rx);
+        self.rx = Some(rx);
         let items = Arc::new(items);
         for i in 0..items.len().min(4) {
             let tx = tx.clone();
             let items = items.clone();
             let engine = engine.clone();
-            let targets = targets.clone();
+            let target = target.clone();
             thread::spawn(move || {
                 for (key, link) in items.iter().skip(i).step_by(4) {
                     if tx.send(ProbeEvent::Started(*key)).is_err() {
                         break;
                     }
-                    let result = targets
-                        .iter()
-                        .find_map(|target| {
-                            if link.starts_with('{') {
-                                xray::probe(link, target)
-                            } else {
-                                probe(&engine, link, target)
+                    let result = engine
+                        .as_ref()
+                        .zip(link.as_ref())
+                        .and_then(|(exe, uri)| {
+                            if uri.starts_with('{') {
+                                return xray::probe(uri, &target);
                             }
+                            probe(exe, uri, &target)
                         })
-                        .map(Measurement::Https)
-                        .or_else(|| fallback_time(link).map(Measurement::Tcp));
+                        .map(|https_ms| Measurement { https_ms });
                     if tx.send(ProbeEvent::Done(*key, result)).is_err() {
                         break;
                     }
                 }
             });
         }
-        if !missing.is_empty() {
-            return Err(format!(
-                "Для проверки не хватает компонентов ({}). Переустановите приложение.",
-                missing.join(", ")
-            ));
-        }
-        Ok(())
     }
     pub fn poll(&mut self) {
         if let Some(rx) = &self.rx {

@@ -202,7 +202,7 @@ impl Desktop {
                         Stroke::new(0.5_f32, border()),
                     );
                     let response =
-                        response.on_hover_text(node_hint(node, result.copied()));
+                        response.on_hover_text(node_hint(node, result.copied().flatten()));
                     if enabled && (response.double_clicked() || response.clicked()) {
                         pick = Some((n, response.double_clicked()));
                     }
